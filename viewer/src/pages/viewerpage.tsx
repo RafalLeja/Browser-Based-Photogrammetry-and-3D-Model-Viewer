@@ -8,17 +8,9 @@ import type { EnvironmentOptions, LoadOptions, ToneMappingName, Vec3, Viewer } f
 const BASE = import.meta.env.BASE_URL;
 const STUDIO_HDR = `${BASE}hdr/studio_small_09_1k.hdr`;
 
-/** COLMAP keeps the first photo's camera frame, where +Y points down. */
-const COLMAP_UP: Vec3 = [0, -1, 0];
-
-const MODELS: Record<string, { url: string; options?: LoadOptions }> = {
-  DamagedHelmet: { url: `${BASE}models/DamagedHelmet.glb` },
-  // Rafał's pipeline output: a COLMAP Poisson mesh with vertex colours. `up` is the normal of
-  // the ground it stands on, measured with PCA, until the pipeline outputs +Y up (W05).
-  'eagle (pipeline PLY)': {
-    url: `${BASE}models/eagle-dense.ply`,
-    options: { up: [0.2014, -0.6971, -0.6881] },
-  },
+const MODELS: Record<string, string> = {
+  DamagedHelmet: `${BASE}models/DamagedHelmet.glb`,
+  'eagle': `${BASE}models/eagle.glb`,
   // On purpose: shows what a failed download looks like.
   'missing file (error test)': { url: `${BASE}models/does-not-exist.glb` },
 };
