@@ -8,7 +8,10 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.0",
     "photogrammetry-lib",
+    "psycopg2-binary>=2.9.13",
+    "pwdlib[argon2]>=0.4.2",
     "python-multipart>=0.0.34",
+    "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",
 ]
 
