@@ -137,7 +137,7 @@ export function ViewerPage() {
       });
 
       const params = {
-        model: 'DamagedHelmet',
+        model: 'eagle',
         environment: 'Studio HDR',
         showBackground: false,
         intensity: 1,
