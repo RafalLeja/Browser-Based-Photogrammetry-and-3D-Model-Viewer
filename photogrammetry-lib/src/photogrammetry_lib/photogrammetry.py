@@ -1,4 +1,5 @@
 import json
+import shutil
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -105,7 +106,7 @@ class PhotogrammetryModel:
         (self.output_dir / "images").mkdir(exist_ok=True)
         for item in self.image_dir.iterdir():
             if item.is_file():
-                item.copy_into(self.output_dir / "images")
+                shutil.copy(item, self.output_dir / "images" / item.name)
 
         self.image_dir = self.output_dir / "images"
 
@@ -205,7 +206,7 @@ class PhotogrammetryModel:
         if self.meshed_glb_path.exists():
             print(f"Exporting dense model to {self.output_file}")
             self.output_file.parent.mkdir(parents=True, exist_ok=True)
-            self.meshed_glb_path.copy(self.output_file)
+            shutil.copy(self.meshed_glb_path, self.output_file)
             return
 
         raise RuntimeError("No dense reconstruction available; run pipeline first.")
