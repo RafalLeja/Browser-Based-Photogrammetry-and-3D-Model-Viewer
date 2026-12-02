@@ -1,14 +1,15 @@
 import json
 import shutil
+import subprocess
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
 from pathlib import Path
 
 import pycolmap
-import trimesh
 
 from .storage import get_output_directory
+from .texture_baking import bake_texture
 
 
 class PhotogrammetryStep(Enum):
@@ -22,9 +23,11 @@ class PhotogrammetryStep(Enum):
     PATCH_MATCHING = 8
     STEREO_FUSION = 9
     POISSON_MESHING = 10
-    CONVERT_TO_GLB = 11
-    EXPORT_DENSE_MODEL = 12
-    FINISHED = 13
+    SIMPLIFY_MESH = 11
+    TEXTURE_MESH = 12
+    BAKE_TEXTURE = 13
+    EXPORT_DENSE_MODEL = 14
+    FINISHED = 15
 
 
 class PhotogrammetryModel:
@@ -43,7 +46,9 @@ class PhotogrammetryModel:
         self.output_file = output_file
         self.sparse_dir = self.output_dir / "sparse"
         self.dense_dir = self.output_dir / "dense"
-        self.meshed_glb_path: Path = self.dense_dir / "meshed-poisson.glb"
+        self.meshed_glb_path = self.dense_dir / "textured" / "mesh.glb"
+        self.simplified_mesh_path = self.dense_dir / "meshed-poisson-simplified.ply"
+        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
         self.times = {}
 
         self.steps = {
@@ -56,7 +61,9 @@ class PhotogrammetryModel:
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
-            PhotogrammetryStep.CONVERT_TO_GLB: self.convert_to_glb,
+            PhotogrammetryStep.SIMPLIFY_MESH: self.simplify_mesh,
+            PhotogrammetryStep.TEXTURE_MESH: self.texture_mesh,
+            PhotogrammetryStep.BAKE_TEXTURE: self.bake_texture,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
         }
         if restart:
@@ -181,11 +188,27 @@ class PhotogrammetryModel:
             options=options,
         )
 
-        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
+    def simplify_mesh(self):
+        # options = pycolmap.MeshSimplificationOptions()
+        # options.target_face_ratio = 0.25
 
-    def convert_to_glb(self):
-        trimesh_mesh = trimesh.load_mesh(self.meshed_ply_path)
-        trimesh_mesh.export(self.meshed_glb_path, file_type="glb")
+        pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path)
+
+    def texture_mesh(self):
+        # No bindings for pycolmap texture mapping, so we use cli for now
+        subprocess.run([
+            "colmap",
+            "mesh_texturer",
+            "--input_path",
+            str(self.simplified_mesh_path),
+            "--output_path",
+            str(self.dense_dir / "textured"),
+            "--workspace_path",
+            str(self.dense_dir),
+        ]).check_returncode()
+
+    def bake_texture(self):
+        bake_texture(self.dense_dir / "textured")
 
     def export_sparse_model(self):
         if self.output_file is None:
