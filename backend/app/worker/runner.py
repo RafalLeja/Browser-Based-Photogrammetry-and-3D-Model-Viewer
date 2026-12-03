@@ -279,6 +279,8 @@ def run_colmap(ctx: JobContext) -> None:
     sparse = workspace / "sparse"
     if sparse.is_dir():
         post += ["--sparse", str(sparse)]
+    if (workspace / "dense" / "images").is_dir():
+        post += ["--workspace", str(workspace / "dense")]  # photo texture, when COLMAP's program is there
     if height := ctx.options.get("real_height_mm"):
         post += ["--height-mm", str(height)]
     manifest = json.loads(run_process(ctx, post)[-1])

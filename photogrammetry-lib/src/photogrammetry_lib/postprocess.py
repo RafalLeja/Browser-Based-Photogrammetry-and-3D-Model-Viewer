@@ -6,16 +6,22 @@ Steps, in order:
 3. crop to the object: a vertical cylinder around the point all cameras looked at (or a given one),
 4. keep the largest connected piece (drops the floating fragments Poisson leaves around a scan),
 5. scale it to true size when the real height is known (1 unit = 1 m),
-6. reduce the triangle count by vertex clustering,
-7. write a GLB with vertex colours and normals, plus a manifest of its size and dimensions.
+6. with COLMAP's dense workspace and program: simplify by quadric edge collapse and paint a photo
+   texture with COLMAP's mesh_texturer (Rafał's mesh-optimization and texturing idea);
+   otherwise, or if that fails: reduce the triangle count by vertex clustering, keeping vertex colours,
+7. write a GLB with the texture or vertex colours and normals, plus a manifest of its size and dimensions.
 
-Usage: python -m photogrammetry_lib.postprocess raw.ply model.glb [--sparse DIR] [--height-mm 245]
+Usage: python -m photogrammetry_lib.postprocess raw.ply model.glb [--sparse DIR] [--workspace DIR] [--height-mm 245]
 """
 
 import argparse
 import json
+import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -32,6 +38,7 @@ class Mesh:
     vertices: np.ndarray  # (N, 3) float64
     faces: np.ndarray  # (M, 3) int64
     colors: np.ndarray | None = None  # (N, 3) uint8, sRGB as photographed
+    uvs: np.ndarray | None = None  # (N, 2) float, glTF texture coordinates (0, 0 = top left)
 
 
 def ply_vertex_count(path: Path) -> int:
@@ -64,6 +71,21 @@ def read_ply(path: Path) -> Mesh:
     return Mesh(vertices, faces, colors)
 
 
+def write_ply(path: Path, mesh: Mesh) -> None:
+    from plyfile import PlyData, PlyElement
+
+    fields = [("x", "f4"), ("y", "f4"), ("z", "f4")]
+    if mesh.colors is not None:
+        fields += [("red", "u1"), ("green", "u1"), ("blue", "u1")]
+    vertex = np.empty(len(mesh.vertices), dtype=fields)
+    vertex["x"], vertex["y"], vertex["z"] = mesh.vertices.T
+    if mesh.colors is not None:
+        vertex["red"], vertex["green"], vertex["blue"] = mesh.colors.T
+    face = np.empty(len(mesh.faces), dtype=[("vertex_indices", "i4", (3,))])
+    face["vertex_indices"] = mesh.faces
+    PlyData([PlyElement.describe(vertex, "vertex"), PlyElement.describe(face, "face")]).write(str(path))
+
+
 def triangulate(polygons: Iterable[np.ndarray]) -> np.ndarray:
     """Poisson output is all triangles; a polygon with more corners is split into a fan."""
     polygons = list(polygons)
@@ -80,6 +102,7 @@ def compact(mesh: Mesh) -> Mesh:
         mesh.vertices[used],
         faces.reshape(-1, 3),
         None if mesh.colors is None else mesh.colors[used],
+        None if mesh.uvs is None else mesh.uvs[used],
     )
 
 
@@ -265,6 +288,66 @@ def decimate(mesh: Mesh, target_triangles: int) -> Mesh:
     return best
 
 
+def simplify(mesh: Mesh, target_triangles: int) -> Mesh:
+    """Quadric edge collapse with pycolmap, as on Rafał's mesh-optimization branch.
+
+    It keeps the shape better than clustering, but puts few vertices on flat parts and pycolmap
+    drops the vertex colours, so it is only for meshes that get a texture.
+    """
+    mesh = replace(mesh, colors=None)
+    if len(mesh.faces) <= target_triangles:
+        return mesh
+    import pycolmap
+
+    options = pycolmap.MeshSimplificationOptions()
+    options.target_face_ratio = target_triangles / len(mesh.faces)
+    with tempfile.TemporaryDirectory() as folder:
+        source, result = Path(folder) / "in.ply", Path(folder) / "out.ply"
+        write_ply(source, mesh)
+        pycolmap.simplify_mesh(source, result, options)
+        return compact(read_ply(result))
+
+
+def split_at_seams(mesh: Mesh, texcoords: np.ndarray) -> tuple[Mesh, np.ndarray]:
+    """glTF has one UV per vertex, a textured PLY one per face corner: a vertex whose corners sit in
+    different atlas patches becomes one vertex per patch. Returns the mesh with UVs, and for each new
+    vertex the index of the vertex it came from."""
+    corners = mesh.faces.ravel()
+    rows = np.column_stack([corners, texcoords.astype(np.float64)])
+    _, first, inverse = np.unique(rows, axis=0, return_index=True, return_inverse=True)
+    parent = corners[first]
+    return Mesh(mesh.vertices[parent], inverse.reshape(-1, 3), None, texcoords[first]), parent
+
+
+def colmap_texture(mesh: Mesh, workspace: Path, program: str | None) -> tuple[Mesh, np.ndarray, bytes]:
+    """Paints `mesh` (in COLMAP's frame) from the undistorted photos in the dense `workspace` with
+    COLMAP's mesh_texturer, which has no pycolmap binding. Returns the mesh split at the atlas seams,
+    its smooth normals and the atlas image."""
+    from plyfile import PlyData
+
+    if not program:
+        raise RuntimeError("COLMAP's program was not found (set COLMAP_BIN or put colmap on the PATH)")
+    with tempfile.TemporaryDirectory() as folder:
+        source, out = Path(folder) / "mesh.ply", Path(folder) / "textured"
+        write_ply(source, replace(mesh, colors=None))
+        command = [program, "mesh_texturer", "--workspace_path", str(workspace), "--input_path", str(source), "--output_path", str(out)]
+        subprocess.run(command, check=True)  # its log goes to the job log; the manifest JSON comes after
+        ply = PlyData.read(str(out / "mesh.ply"), mmap=False)  # a mapped file cannot be deleted on Windows
+        name = next((c.split(None, 1)[1] for c in ply.comments if c.startswith("TextureFile")), "texture.png")
+        image = (out / name).read_bytes()
+    welded = read_ply_geometry(ply)
+    texcoords = np.stack(ply["face"]["texcoord"]).astype(np.float64).reshape(-1, 2)
+    texcoords[:, 1] = 1 - texcoords[:, 1]  # COLMAP counts v from the image's bottom, glTF from its top
+    textured, parent = split_at_seams(welded, texcoords)
+    return textured, vertex_normals(welded)[parent], image
+
+
+def read_ply_geometry(ply) -> Mesh:  # noqa: ANN001 - a plyfile.PlyData
+    vertex = ply["vertex"]
+    vertices = np.column_stack([vertex["x"], vertex["y"], vertex["z"]]).astype(np.float64)
+    return Mesh(vertices, triangulate(ply["face"]["vertex_indices"]))
+
+
 def vertex_normals(mesh: Mesh) -> np.ndarray:
     v, f = mesh.vertices, mesh.faces
     face_normals = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])  # length = 2 x area
@@ -283,13 +366,26 @@ def srgb_to_linear(colors: np.ndarray) -> np.ndarray:
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def write_glb(path: Path, mesh: Mesh, name: str = "scan") -> int:
-    """Writes one triangle mesh as binary glTF 2.0 and returns the file size in bytes."""
+def image_type(image: bytes) -> str:
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    raise ValueError("the texture must be a PNG or JPEG image")
+
+
+def write_glb(path: Path, mesh: Mesh, name: str = "scan", texture: bytes | None = None, normals: np.ndarray | None = None) -> int:
+    """Writes one triangle mesh as binary glTF 2.0 and returns the file size in bytes.
+
+    With `texture` (PNG or JPEG bytes) and `mesh.uvs`, the image is embedded as the base colour.
+    """
     positions = mesh.vertices.astype(np.float32)
     attributes: list[tuple[str, np.ndarray, int, str, bool]] = [
         ("POSITION", positions, 5126, "VEC3", False),
-        ("NORMAL", vertex_normals(mesh).astype(np.float32), 5126, "VEC3", False),
+        ("NORMAL", (vertex_normals(mesh) if normals is None else normals).astype(np.float32), 5126, "VEC3", False),
     ]
+    if texture is not None and mesh.uvs is not None:
+        attributes.append(("TEXCOORD_0", mesh.uvs.astype(np.float32), 5126, "VEC2", False))
     if mesh.colors is not None:
         # glTF vertex colours are linear. 16-bit keeps dark tones free of banding; RGBA keeps
         # each vertex 4-byte aligned as the spec requires.
@@ -320,6 +416,25 @@ def write_glb(path: Path, mesh: Mesh, name: str = "scan") -> int:
     accessors[primitive_attributes["POSITION"]]["min"] = positions.min(axis=0).tolist()
     accessors[primitive_attributes["POSITION"]]["max"] = positions.max(axis=0).tolist()
     index_accessor = add(indices, 5125, "SCALAR", 34963)
+    material = {
+        "name": "scan",
+        # The colours are the photographed surface, so the material adds no shine.
+        "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 1},
+        "doubleSided": True,
+    }
+    images = {}
+    if texture is not None and mesh.uvs is not None:
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(texture)})  # no target: an image
+        blob.extend(texture)
+        images = {
+            "images": [{"bufferView": len(views) - 1, "mimeType": image_type(texture)}],
+            # Linear filtering with mipmaps; clamped, because atlas patches end at their borders.
+            "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+            "textures": [{"source": 0, "sampler": 0}],
+        }
+        material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
     while len(blob) % 4:
         blob.append(0)
 
@@ -331,14 +446,8 @@ def write_glb(path: Path, mesh: Mesh, name: str = "scan") -> int:
         "meshes": [
             {"name": name, "primitives": [{"attributes": primitive_attributes, "indices": index_accessor, "material": 0}]}
         ],
-        "materials": [
-            {
-                "name": "scan",
-                # The colours are the photographed surface, so the material adds no shine.
-                "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": 1},
-                "doubleSided": True,
-            }
-        ],
+        "materials": [material],
+        **images,
         "buffers": [{"byteLength": len(blob)}],
         "bufferViews": views,
         "accessors": accessors,
@@ -365,11 +474,15 @@ def postprocess(
     height_mm: float | None = None,
     target_triangles: int = DEFAULT_TARGET_TRIANGLES,
     keep_fragments: bool = False,
+    workspace: Path | None = None,
 ) -> dict:
-    """`crop` is (x, z, radius) in the upright, grounded frame; without it, `cameras` suggest one."""
+    """`crop` is (x, z, radius) in the upright, grounded frame; without it, `cameras` suggest one.
+
+    With `workspace` (COLMAP's dense folder) and COLMAP's program, the model gets a photo texture.
+    """
     source_triangles = len(mesh.faces)
-    if up is not None:
-        mesh = orient_up(mesh, up)
+    rotation = np.eye(3) if up is None else rotation_between(up, Y_UP)
+    mesh = replace(mesh, vertices=mesh.vertices @ rotation.T)
     offset = ground_offset(mesh)
     mesh = replace(mesh, vertices=mesh.vertices - offset)
     if crop is None and cameras is not None and up is not None:
@@ -382,15 +495,30 @@ def postprocess(
     scale = None
     if height_mm:
         mesh, scale = scale_to_height(mesh, height_mm)
-    mesh = decimate(mesh, target_triangles)
-    # Last, because clustering averages vertices and would lift the base off the ground.
+    factor = scale or 1.0
+    texture = normals = None
+    if workspace is not None:
+        try:
+            slim = simplify(mesh, target_triangles)
+            # The texturer projects the photos, so it works where their cameras are: COLMAP's frame.
+            back = replace(slim, vertices=(slim.vertices / factor + offset) @ rotation)
+            textured, normals, texture = colmap_texture(back, workspace, os.environ.get("COLMAP_BIN") or shutil.which("colmap"))
+            normals = normals @ rotation.T
+            mesh = replace(textured, vertices=(textured.vertices @ rotation.T - offset) * factor)
+        except Exception as error:  # noqa: BLE001 - vertex colours still give a usable model
+            print(f"No photo texture ({error}); the model keeps its vertex colours.", file=sys.stderr)
+            texture = normals = None
+    if texture is None:
+        mesh = decimate(mesh, target_triangles)
+    # Last, because simplifying moves vertices and could lift the base off the ground.
     mesh = stand_on_ground(mesh)
     output.parent.mkdir(parents=True, exist_ok=True)
-    size = write_glb(output, mesh, name=output.stem)
+    size = write_glb(output, mesh, name=output.stem, texture=texture, normals=normals)
     extent = np.ptp(mesh.vertices, axis=0)
     return {
         "triangles": int(len(mesh.faces)),
         "vertices": int(len(mesh.vertices)),
+        "textured": texture is not None,
         "source_triangles": int(source_triangles),
         "triangles_removed_by_crop_and_cleanup": int(source_triangles - kept_triangles),
         "crop": None if crop is None else [round(v, 4) for v in crop],
@@ -409,6 +537,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("output", type=Path, help="output model (.glb)")
     parser.add_argument("--sparse", type=Path, help="COLMAP sparse model folder; its cameras give the up direction")
     parser.add_argument("--up", type=float, nargs=3, metavar=("X", "Y", "Z"), help="up direction, instead of --sparse")
+    parser.add_argument("--workspace", type=Path, help="COLMAP dense folder (undistorted photos); with COLMAP's program, paints a photo texture")
     parser.add_argument(
         "--crop",
         type=float,
@@ -445,8 +574,10 @@ def main(argv: list[str] | None = None) -> None:
         height_mm=args.height_mm,
         target_triangles=args.target_triangles,
         keep_fragments=args.keep_fragments,
+        workspace=args.workspace,
     )
-    print(f"Wrote {args.output}: {manifest['triangles']:,} triangles, {manifest['file_size'] / 1e6:.1f} MB")
+    kind = "a photo texture" if manifest["textured"] else "vertex colours"
+    print(f"Wrote {args.output}: {manifest['triangles']:,} triangles with {kind}, {manifest['file_size'] / 1e6:.1f} MB")
     if args.json:
         print(json.dumps(manifest))
 

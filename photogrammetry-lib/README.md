@@ -9,7 +9,10 @@ Turns a folder of photos into a web-ready 3D model.
 2. **Post-processing** (`postprocess.py`): turns the raw Poisson mesh upright using the camera
    poses, stands it on the ground, crops it to the object around the point the cameras looked
    at, drops floating fragments, scales it to true size from a known height, reduces it to a
-   triangle budget and writes a GLB with vertex colours and normals, plus a JSON manifest.
+   triangle budget and writes a GLB with normals, plus a JSON manifest. With `--workspace`
+   (COLMAP's dense folder) and COLMAP's program (`COLMAP_BIN` or `colmap` on the PATH), it
+   simplifies by quadric edge collapse and paints a photo texture with `colmap mesh_texturer`;
+   otherwise, or if that fails, it keeps vertex colours.
 
 ## Use
 

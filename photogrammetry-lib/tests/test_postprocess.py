@@ -21,6 +21,7 @@ from photogrammetry_lib.postprocess import (
     read_ply,
     rotation_between,
     scale_to_height,
+    split_at_seams,
     stand_on_ground,
     vertex_normals,
     write_glb,
@@ -226,3 +227,75 @@ def test_ply_vertex_count_reads_only_the_header(tmp_path: Path) -> None:
 
     assert ply_vertex_count(empty) == 0
     assert ply_vertex_count(points) == 3
+
+
+def test_split_at_seams_gives_one_vertex_per_atlas_patch() -> None:
+    quad = Mesh(np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float), np.array([[0, 1, 2], [0, 2, 3]]))
+    same = np.array([[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]], dtype=float)
+    split, parent = split_at_seams(quad, same)
+    assert len(split.vertices) == 4  # shared corners with the same UV stay shared
+
+    seam = same.copy()
+    seam[3:5] += 2  # the second triangle lies in another patch of the atlas
+    split, parent = split_at_seams(quad, seam)
+    assert len(split.vertices) == 6
+    assert np.allclose(split.vertices, quad.vertices[parent])
+    assert np.allclose(split.uvs[split.faces.ravel()], seam)  # every corner keeps its own UV
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def test_write_glb_embeds_the_texture(tmp_path: Path) -> None:
+    mesh = Mesh(cube().vertices, cube().faces, None, np.zeros((8, 2)))
+    write_glb(tmp_path / "t.glb", mesh, texture=PNG_BYTES)
+    gltf, blob = read_glb(tmp_path / "t.glb")
+    assert "TEXCOORD_0" in gltf["meshes"][0]["primitives"][0]["attributes"]
+    assert gltf["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] == {"index": 0}
+    view = gltf["bufferViews"][gltf["images"][0]["bufferView"]]
+    assert gltf["images"][0]["mimeType"] == "image/png" and "target" not in view
+    assert blob[view["byteOffset"] : view["byteOffset"] + view["byteLength"]] == PNG_BYTES
+
+
+def fake_texturer(received: list):  # noqa: ANN201
+    """Stands in for `colmap mesh_texturer`: one atlas patch per face, UV = the corner's x and z."""
+    from plyfile import PlyData, PlyElement
+
+    def run(command, check):  # noqa: ANN001, ANN202
+        args = dict(zip(command[2::2], command[3::2], strict=True))
+        ply = PlyData.read(args["--input_path"])
+        vertices = np.column_stack([ply["vertex"][k] for k in "xyz"])
+        received.append(vertices)
+        faces = np.stack(ply["face"]["vertex_indices"])
+        face = np.empty(len(faces), dtype=[("vertex_indices", "i4", (3,)), ("texcoord", "f4", (6,))])
+        face["vertex_indices"] = faces
+        face["texcoord"] = vertices[faces][:, :, [0, 2]].reshape(-1, 6)
+        out = Path(args["--output_path"])
+        out.mkdir()
+        PlyData([PlyElement.describe(ply["vertex"].data, "vertex"), PlyElement.describe(face, "face")], comments=["TextureFile atlas.png"]).write(str(out / "mesh.ply"))
+        (out / "atlas.png").write_bytes(PNG_BYTES)
+
+    return run
+
+
+def test_postprocess_textures_in_colmaps_frame_and_falls_back_without_colmap(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    scan = Mesh(sphere(20, 40).vertices * 3 + [1, 2, 3], sphere(20, 40).faces, sphere(20, 40).colors)
+    options = dict(up=np.array([0.0, 0.0, 1.0]), height_mm=120, target_triangles=10**6)
+    plain = postprocess(scan, tmp_path / "plain.glb", **options)
+
+    received: list = []
+    monkeypatch.setenv("COLMAP_BIN", "colmap")
+    monkeypatch.setattr(subprocess, "run", fake_texturer(received))
+    textured = postprocess(scan, tmp_path / "textured.glb", workspace=tmp_path, **options)
+
+    assert textured["textured"] is True and plain["textured"] is False
+    assert np.allclose(received[0], scan.vertices, atol=1e-5)  # the texturer saw COLMAP's frame
+    assert textured["dimensions_mm"] == plain["dimensions_mm"]  # and the result was turned back
+    gltf, _ = read_glb(tmp_path / "textured.glb")
+    assert "TEXCOORD_0" in gltf["meshes"][0]["primitives"][0]["attributes"]
+
+    monkeypatch.delenv("COLMAP_BIN")
+    monkeypatch.setenv("PATH", "")
+    assert postprocess(scan, tmp_path / "none.glb", workspace=tmp_path, **options)["textured"] is False

@@ -167,5 +167,5 @@ changes needs Alembic.
 | One FastAPI service with an in-process worker thread | One process to run and test; the worker still runs COLMAP in a child process, so a native crash cannot kill the API | Several GPUs or API replicas: move the queue to Redis/RQ (`EMBEDDED_WORKER=false` already disables the thread) |
 | Session cookie instead of JWT | Revocable on logout, HttpOnly so scripts cannot read it, no token storage in the browser | A public API for third parties |
 | `create_all` instead of migrations | The schema is still changing weekly | Before the first production deployment with real data: add Alembic |
-| Vertex colours, not textures | Comes straight from COLMAP's Poisson mesh; meshopt compresses it well | Texturing (OpenMVS or Blender bake) is on the roadmap |
+| Photo texture from `colmap mesh_texturer`, vertex colours as fallback | Sharper surfaces at the same triangle count; no Blender (`bpy`), so Python stays 3.14. The texture is painted after the crop, in COLMAP's frame, so the atlas holds only the object | Seams or unseen faces (they get the atlas corner's colour) look wrong: try OpenMVS's TextureMesh |
 | Same-origin `/api` (Vite proxy, nginx) | Cookies work without cross-site settings; no CORS in production | Never, for the web app |

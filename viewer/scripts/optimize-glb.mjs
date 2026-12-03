@@ -1,14 +1,16 @@
 // Shrinks a GLB for the web: merges duplicate vertices, optionally simplifies with meshoptimizer
-// (error-bounded edge collapse), then quantizes and compresses with EXT_meshopt_compression,
-// which the viewer decodes. The reconstruction worker runs this as its last step.
+// (error-bounded edge collapse), re-encodes textures as JPEG of at most 4096 px, then quantizes
+// and compresses with EXT_meshopt_compression, which the viewer decodes. The reconstruction
+// worker runs this as its last step.
 //
 // Usage: node scripts/optimize-glb.mjs <in.glb> <out.glb> [--ratio 0.5] [--error 0.001]
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { dedup, meshopt, prune, simplify, weld } from '@gltf-transform/functions';
+import { dedup, meshopt, prune, simplify, textureCompress, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import { statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import sharp from 'sharp';
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -33,6 +35,8 @@ const document = await io.read(input);
 
 const steps = [dedup(), weld()];
 if (ratio < 1) steps.push(simplify({ simplifier: MeshoptSimplifier, ratio, error }));
+// A scan's texture atlas is a photo: as JPEG it is a few MB instead of tens as PNG.
+steps.push(textureCompress({ encoder: sharp, targetFormat: 'jpeg', quality: 85, resize: [4096, 4096] }));
 steps.push(prune(), meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
 await document.transform(...steps);
 await io.write(output, document);
