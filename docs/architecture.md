@@ -63,8 +63,16 @@ sequenceDiagram
   App->>API: GET /objects/{id}/model (ETag, 304 when unchanged)
 ```
 
-Without a CUDA GPU the worker runs `run_demo` instead of `run_colmap`: the same stages with short
-pauses, then the sample scan is published with `is_demo = true`, which the UI labels everywhere.
+Without a CUDA build of COLMAP the worker runs `run_demo` instead of `run_colmap`: the same stages
+with short pauses, then the sample scan is published with `is_demo = true`, which the UI labels
+everywhere. `photogrammetry_lib.cuda` decides: pycolmap's own CUDA (Linux wheels), or else the
+`colmap` program of COLMAP's CUDA release (`COLMAP_BIN`), which then runs only the dense step.
+
+Photos taken from one spot while the object is turned (by hand or on a turntable) show the same
+background every time, which would pin every camera to the same place. Before feature extraction,
+`photogrammetry_lib.masks` compares small, blurred copies of the photos; when the background's
+detailed pixels stay put, it writes a mask per photo that hides everything unchanged, and COLMAP
+matches only the object, as if the camera had walked around it.
 
 ## Data model
 

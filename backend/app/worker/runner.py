@@ -2,14 +2,16 @@
 
 The real pipeline runs the photogrammetry CLI in a child process, as before, so a crash in
 COLMAP's native code cannot take the API down, and cancelling a job can stop it at once.
-Without a CUDA GPU the demo pipeline walks through the same stages and publishes a sample
-scan. Such objects are flagged `is_demo`, and the UI says so.
+Without a CUDA build of COLMAP (see photogrammetry_lib.cuda) the demo pipeline walks through the
+same stages and publishes a sample scan. Such objects are flagged `is_demo`, and the UI says so.
 """
 
 import json
 import logging
+import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -56,7 +58,7 @@ class JobCancelled(Exception):
 
 def detect_colmap() -> tuple[bool, str]:
     """Asks a child process, so importing pycolmap (and CUDA) never happens in the API."""
-    probe = "import pycolmap; print(pycolmap.get_num_cuda_devices())"
+    probe = "from photogrammetry_lib.cuda import describe; print(describe())"
     try:
         result = subprocess.run(
             [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120, check=False
@@ -64,14 +66,10 @@ def detect_colmap() -> tuple[bool, str]:
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, f"pycolmap could not be started ({error})"
     if result.returncode != 0:
-        return False, "pycolmap is not installed or could not load"
-    try:
-        gpus = int(result.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return False, "pycolmap did not report its CUDA devices"
-    if gpus < 1:
-        return False, "pycolmap found no CUDA GPU"
-    return True, f"COLMAP with {gpus} CUDA GPU(s)"
+        # The exception's own line says why: no pycolmap, a DLL that failed to load, no CUDA build.
+        last = (result.stderr.strip().splitlines() or ["pycolmap could not load"])[-1]
+        return False, last.removeprefix("RuntimeError: ")
+    return True, result.stdout.strip().splitlines()[-1]
 
 
 def resolve_mode(setting: str) -> tuple[str, str]:
@@ -179,12 +177,22 @@ def run_demo(ctx: JobContext, reason: str) -> None:
 
 
 def stop_process(process: subprocess.Popen) -> None:
-    """Asks the process to stop, and kills it if it does not within the timeout."""
-    process.terminate()
+    """Stops the process and its children (the CLI may be running COLMAP's own program).
+
+    Asks first, and kills them if they have not stopped within the timeout.
+    """
+    if sys.platform == "win32":
+        # Windows has no polite signal for a console child; /T takes the whole tree.
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
     try:
         process.wait(timeout=STOP_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        process.kill()
+        if sys.platform == "win32":
+            process.kill()
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
         process.wait()
 
 
@@ -196,6 +204,7 @@ def run_process(ctx: JobContext, command: list[str], on_line=None) -> list[str]:
         text=True,
         encoding="utf-8",
         errors="replace",
+        start_new_session=sys.platform != "win32",  # its own process group, for stop_process
     )
     lines: queue.Queue[str | None] = queue.Queue()
 

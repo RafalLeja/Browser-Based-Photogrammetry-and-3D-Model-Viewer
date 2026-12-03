@@ -34,6 +34,18 @@ class Mesh:
     colors: np.ndarray | None = None  # (N, 3) uint8, sRGB as photographed
 
 
+def ply_vertex_count(path: Path) -> int:
+    """The vertex count from a PLY header, without reading the (often large) body."""
+    with open(path, "rb") as ply:
+        for line in ply:
+            words = line.split()
+            if words[:2] == [b"element", b"vertex"]:
+                return int(words[2])
+            if words[:1] == [b"end_header"]:
+                break
+    return 0
+
+
 def read_ply(path: Path) -> Mesh:
     from plyfile import PlyData
 

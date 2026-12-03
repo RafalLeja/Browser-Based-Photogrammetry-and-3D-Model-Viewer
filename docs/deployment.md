@@ -27,6 +27,25 @@ To reconstruct real photos:
 On a workstation without containers, the simplest path is to run the API directly
 (`uv run uvicorn app.main:app`) on the machine with the GPU.
 
+### Windows workstation
+
+pycolmap's Windows wheel has no CUDA, so the dense step (patch match stereo) runs through COLMAP's
+own program instead; every other step stays in pycolmap on the CPU.
+
+1. Download `colmap-x64-windows-cuda.zip` from [COLMAP's releases](https://github.com/colmap/colmap/releases).
+   Pick the version by GPU: COLMAP 4.1 and newer are built with CUDA 13 and contain GPU code only for
+   compute capability 7.5 and up (GeForce RTX 20 series and newer). For older cards, such as the
+   GTX 10 series (Pascal, 6.1), use **4.0.4**, the newest build that still includes them; it reads the
+   workspaces pycolmap 4.2 writes. `nvidia-smi --query-gpu=name,compute_cap --format=csv` shows yours.
+2. Unzip it outside the repository, for example to `%USERPROFILE%\.bbpa3mv\tools\colmap-4.0.4-cuda`.
+3. Check it: `bin\colmap.exe help` must print `with CUDA` on its first line.
+4. Add `COLMAP_BIN=<that folder>/bin/colmap.exe` to `backend/.env` and restart the API. Its log then
+   says `Reconstruction pipeline: colmap (COLMAP with CUDA (…))`.
+
+Dense matching is capped at 1200 px per photo to keep GPU memory use low; on a GTX 1050 Ti (4 GB)
+it takes about 10 seconds per photo with COLMAP 4.0.4. Feature extraction and matching run on the
+CPU here, which is the slow part (about 2 minutes for 20 photos).
+
 ## HTTPS and production settings
 
 - Put the stack behind TLS (a reverse proxy such as Caddy or Traefik, or nginx with certificates)

@@ -177,3 +177,72 @@ def test_a_chatty_child_process_is_stopped_when_the_job_is_cancelled(curator: Te
     with pytest.raises(JobCancelled):
         run_process(ctx, [sys.executable, "-c", "while True: print('x' * 80, flush=True)"])
     assert time.monotonic() - started < 10  # The old check waited for a quiet second that never came.
+
+
+def test_cancelling_also_stops_the_programs_the_child_started(curator: TestClient, settings, tmp_path) -> None:  # noqa: ANN001
+    """The CLI runs COLMAP's own program as its child; cancelling must not leave it running."""
+    import subprocess
+    import sys
+    import threading
+    import time
+
+    import pytest
+
+    from app.worker.runner import JobCancelled, run_process
+
+    def alive(pid: int) -> bool:
+        if sys.platform == "win32":
+            found = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+            return str(pid) in found.stdout
+        try:
+            import os
+
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    ctx, job_id = _context(curator, settings)
+    pid_file = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "while True:\n"
+        "    print('working', flush=True)\n"
+        "    time.sleep(0.1)\n"
+    )
+
+    def cancel_when_started() -> None:
+        while not pid_file.exists() or not pid_file.read_text():
+            time.sleep(0.05)
+        with curator.app.state.sessionmaker() as db:
+            db.get(Job, job_id).cancel_requested = True
+            db.commit()
+
+    threading.Thread(target=cancel_when_started, daemon=True).start()
+    with pytest.raises(JobCancelled):
+        run_process(ctx, [sys.executable, "-c", script])
+    grandchild = int(pid_file.read_text())
+    deadline = time.monotonic() + 10
+    while alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not alive(grandchild)
+
+
+def test_the_pipeline_check_reports_the_real_reason(monkeypatch) -> None:  # noqa: ANN001
+    import subprocess
+
+    from app.worker import runner
+
+    def probe(stdout: str = "", stderr: str = "", code: int = 0):  # noqa: ANN202
+        return lambda command, **_: subprocess.CompletedProcess(command, code, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(runner.subprocess, "run", probe(stdout="COLMAP with CUDA (C:/colmap/bin/colmap.exe)\n"))
+    assert runner.detect_colmap() == (True, "COLMAP with CUDA (C:/colmap/bin/colmap.exe)")
+    assert runner.resolve_mode("auto")[0] == "colmap"
+
+    failure = "Traceback (most recent call last):\n  ...\nRuntimeError: no CUDA build of COLMAP was found: x\n"
+    monkeypatch.setattr(runner.subprocess, "run", probe(stderr=failure, code=1))
+    assert runner.detect_colmap() == (False, "no CUDA build of COLMAP was found: x")
+    assert runner.resolve_mode("auto") == ("demo", "no CUDA build of COLMAP was found: x, so the demo pipeline runs instead")

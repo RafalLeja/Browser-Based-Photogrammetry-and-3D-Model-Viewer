@@ -118,7 +118,7 @@ export function JobPage() {
 
               {data.pipeline === 'demo' ? (
                 <Notice kind="warning">
-                  <strong>Demo pipeline.</strong> No CUDA GPU was available, so these stages are simulated and a sample scan is published. Run the API on a machine with an NVIDIA GPU to reconstruct your own photos.
+                  <strong>Demo pipeline.</strong> The server has no CUDA build of COLMAP, so these stages are simulated and a sample scan is published. The log says why; the deployment guide shows how to set up COLMAP with an NVIDIA GPU.
                 </Notice>
               ) : null}
               {data.error ? <Notice kind="danger">{data.error}</Notice> : null}

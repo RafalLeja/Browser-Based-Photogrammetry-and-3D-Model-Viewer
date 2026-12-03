@@ -16,6 +16,7 @@ from photogrammetry_lib.postprocess import (
     main,
     mean_camera_up,
     orient_up,
+    ply_vertex_count,
     postprocess,
     read_ply,
     rotation_between,
@@ -214,3 +215,14 @@ def test_auto_crop_centres_on_the_cameras_target() -> None:
     x, z, radius = auto_crop(cameras, np.array([0.0, 1.0, 0.0]), np.zeros(3))
     assert abs(x) < 1e-6 and abs(z) < 1e-6
     assert radius == pytest.approx(2.0)
+
+
+def test_ply_vertex_count_reads_only_the_header(tmp_path: Path) -> None:
+    header = "ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nend_header\n"
+    empty = tmp_path / "empty.ply"
+    empty.write_bytes(header.format(0).encode())
+    points = tmp_path / "points.ply"
+    points.write_bytes(header.format(3).encode() + bytes(12))
+
+    assert ply_vertex_count(empty) == 0
+    assert ply_vertex_count(points) == 3

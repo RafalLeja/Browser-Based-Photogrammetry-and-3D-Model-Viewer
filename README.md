@@ -102,16 +102,23 @@ statistics · shared views · thumbnails · ETag caching · rate limits · secur
 schema upgrades on start · SQLite for development, Postgres in production.
 
 **Pipeline** · COLMAP feature extraction, matching, sparse and dense reconstruction and Poisson
-meshing (pycolmap, CUDA) · post-processing that turns the scan upright from the camera poses,
-crops it around the cameras' target, removes floating fragments, scales it from a known height,
-decimates it and writes a GLB · meshopt compression · workspaces removed after a successful run.
+meshing (pycolmap, CUDA) · on Windows, the GPU steps run through COLMAP's own CUDA program
+(`COLMAP_BIN`) · photos from a still camera with the object turned (turntable style) work too: the
+unchanging background is masked out and matches that do not move are dropped · clear failure
+messages that say what to change in the capture · post-processing that turns the scan upright from
+the camera poses, crops it around the cameras' target, removes floating fragments, scales it from a
+known height, decimates it and writes a GLB · meshopt compression · workspaces removed after a
+successful run.
 
 ## Quick start
 
 **Requirements:** [uv](https://docs.astral.sh/uv/) (installs Python 3.14 for you), Node.js 22.18+
 and Git LFS. Reconstruction needs an NVIDIA GPU with CUDA; without one the API runs a clearly
 labelled **demo pipeline** that walks through every stage and publishes a sample scan, so the
-whole product can be tried on any laptop.
+whole product can be tried on any laptop. On Linux, install pycolmap's CUDA build
+(`pycolmap-cuda12`) in place of `pycolmap`. On Windows, unzip COLMAP's `colmap-x64-windows-cuda.zip`
+release (4.0.4 for GTX 10 series cards) and set `COLMAP_BIN` in `backend/.env` to its
+`bin/colmap.exe` (see [deployment](docs/deployment.md#reconstruction-on-a-gpu)).
 
 ```bash
 git lfs install && git clone https://github.com/RafalLeja/Browser-Based-Photogrammetry-and-3D-Model-Viewer.git
@@ -164,8 +171,8 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 | Suite | Command | What it covers |
 |---|---|---|
-| API | `cd backend && uv run pytest` | 41 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, cross-site protection |
-| Pipeline | `cd photogrammetry-lib && uv run pytest` | 35 tests: storage hashing, orientation from cameras, crop, fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
+| API | `cd backend && uv run pytest` | 43 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, cross-site protection |
+| Pipeline | `cd photogrammetry-lib && uv run pytest` | 45 tests: storage hashing, still-camera background masks and match filtering, finding COLMAP's CUDA build, PLY headers, orientation from cameras, crop, fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
 | Viewer and web app | `cd viewer && npm test` | 62 unit tests: loading, framing, ruler maths, sections, dimensions, subject crops, linked cameras, model statistics, photo quality, citations, report order, light restore, formatting, job states |
 | End to end | `cd viewer && npm run e2e` | 23 browser tests against the real API and web app: browse, measure, share, sign-in rules, upload → job → annotate → edit → delete, inspect, raking light, museum record and citation, condition report, compare, kiosk, dashboard, command palette, photo check, scrolling over the 3D hero, phone layouts |
 | Types and build | `cd viewer && npm run check` | TypeScript for app, tests and e2e, then a production build |

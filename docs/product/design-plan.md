@@ -77,6 +77,24 @@ heritage-specific viewers and at how conservators and collection teams actually 
 | **Museum kiosks** | Idle timeout of 60–120 s, a warning before reset, an attract loop, large touch targets. | **Kiosk mode** with a 90 s idle default, a 10 s countdown and 48 px targets. |
 | **Command palettes** (WAI-ARIA combobox pattern) | Ctrl/⌘+K as the one place to find everything, keyboard first. | A palette for objects (title and accession number), pages and actions. |
 
+### 4c. Reconstructions that work on real captures (third round)
+
+The first real upload on a Windows workstation exposed two gaps. pycolmap's Windows wheel has no
+CUDA, so the server could only run the demo pipeline. And 19 photos of sunglasses, taken from a
+fixed camera while the glasses were turned on a notebook, could not be reconstructed: COLMAP
+matched the unchanging background and placed every photo at the same spot. We looked at how the
+most used capture tools handle both.
+
+| Source | What it shows | What we built |
+|---|---|---|
+| **Apple Object Capture** | Object masking is on by default; turntables should contrast with the object; reflective, transparent and very thin objects are best avoided. | Automatic masks for still-camera captures, and subject advice in the capture guide. |
+| **Epic RealityScan** | AI masking, so only the object is matched; smooth or shiny surfaces give too few unique points, and a matte scanning spray is the usual fix. | A failure message that names the fixes, and the spray tip in the guide. |
+| **Meshroom** (AliceVision) turntable tutorial | With a fixed camera, the background reconstructs well and the object comes out partial or blurred unless it is masked. | Still-camera detection, masks, and removal of matches that do not move. |
+| **Agisoft Metashape** masking script (rembg) | Automatic per-photo masks for turntable sets, from a segmentation model. | Masks without a model: with a still camera, whatever never changes is background. |
+| **COLMAP 4** (ALIKED, LightGlue) and SfM benchmarks | Learned features and matchers help with wide baselines; SIFT with LightGlue is often as strong as learned extractors. | Measured on the sunglasses: ALIKED found 110–260 points per photo against SIFT's 550–2,000, and LightGlue ran out of memory on 8,000-point photos on the CPU. SIFT stays; learned matching on the GPU is on the roadmap. |
+| **Gaussian splatting** (ISPRS 2026 heritage studies; Spark for three.js; Brush) | 2D and 3D Gaussian splats reproduce glossy and see-through objects far better than meshes. | On the roadmap. |
+| **COLMAP's Windows CUDA builds** | 4.1 and newer are CUDA 13 builds with GPU code for compute capability 7.5 and up only; 4.0.4 still includes the GTX 10 series. | `COLMAP_BIN`: GPU SIFT, matching and dense stereo through COLMAP's program, with the version choice documented. |
+
 ## 5. Design principles
 
 1. **The object is the interface.** Full-bleed stage, dark neutral backdrop, controls in a single
@@ -98,8 +116,8 @@ heritage-specific viewers and at how conservators and collection teams actually 
 | **Viewer** | WebGPU with WebGL 2 fallback; GLB and PLY; Draco, meshopt and KTX2 decoders; two-click ruler with undo and clear; categorised annotation pins with occlusion dimming and camera flights; guided tour; section plane on X/Y/Z; colour, clay, wireframe and normals render modes; labelled overall dimensions; studio, outdoor, room and raking light with exposure, direction and height; subject-cropped screenshots; STL and OBJ export; shareable views; linked cameras; scrolling shared with the host page; render on demand; keyboard shortcuts. |
 | **Web app** | Landing page with product imagery, collection with search (including accession numbers), tag filters, licence badges, sorting and pagination; object page with Overview, Notes, Measure, Light and Inspect panels; museum record, licence, citation and downloads; condition notes and printable reports; compare; kiosk mode; curator dashboard; command palette; upload with an in-browser photo check and a coverage meter; job page with a live stage timeline and log; capture guide; sign-in; embed view; 404. |
 | **API** | One FastAPI service: session login (Argon2id, HttpOnly cookie), curator role, objects with search and pagination, museum record, licence and text description, uploads with content checks and zip-slip protection, a background job queue with retry, cancel, logs and stage timings, condition notes with categories and severity, licence-aware downloads, visit counting, dashboard statistics, shared views, thumbnails, ETag caching, rate limits, security headers and additive schema upgrades. SQLite for development, Postgres in production. |
-| **Pipeline** | COLMAP reconstruction (existing), plus new post-processing: upright orientation from camera poses, crop to the object around the cameras' target, removal of floating fragments, true scale from a known height, decimation, GLB export with linear vertex colours, and meshopt compression. |
-| **Quality** | 41 API tests, 35 pipeline tests, 62 viewer and frontend unit tests, 23 browser end-to-end tests including phone layouts; GitHub Actions CI; Docker Compose deployment. |
+| **Pipeline** | COLMAP reconstruction (existing), running on Windows through COLMAP's CUDA program (GPU SIFT, matching and dense stereo), with still-camera captures handled by background masks and removal of matches that do not move, plus new post-processing: upright orientation from camera poses, crop to the object around the cameras' target, removal of floating fragments, true scale from a known height, decimation, GLB export with linear vertex colours, and meshopt compression. |
+| **Quality** | 43 API tests, 45 pipeline tests, 62 viewer and frontend unit tests, 23 browser end-to-end tests including phone layouts; GitHub Actions CI; Docker Compose deployment. |
 
 Measured on the showcase eagle: the raw reconstruction has 3.2 million triangles in a 90.7 MB
 GLB; after cropping, clean-up and compression it has 300 thousand triangles in **2.2 MB (−97.6 %)**.
@@ -109,6 +127,8 @@ The W03 test showed the full raw scan orbiting at 60 fps on WebGPU and on WebGL 
 
 | Horizon | Item | Why |
 |---|---|---|
+| Next | Gaussian splat output for shiny and see-through objects (Brush to train, Spark to view) | What photogrammetry meshes cannot show; what Polycam and Scaniverse offer |
+| Next | Learned matching (LightGlue) on the GPU, tried when SIFT places too few photos | More photos placed on plain or wide-angle sets |
 | Next | Textured meshes (OpenMVS or a Blender bake) | Sharper surfaces than vertex colours at the same size |
 | Next | Scale from an ArUco marker in the photos | True scale without measuring by hand |
 | Next | Phone capture coaching | Fewer failed reconstructions (RealityScan's lesson) |
@@ -168,3 +188,10 @@ pitch.*
 - Blur screening with the variance of the Laplacian: https://pyimagesearch.com/2015/09/07/blur-detection-with-opencv/ ; set-relative thresholds: https://arxiv.org/pdf/2403.11364
 - Kiosk idle timeouts and attract loops: https://www.kioskmarketplace.com/blogs/kiosk-idle-timeout-what-happens-when-they-walk-away ; https://support.kioskgroup.com/article/992-idle-time-reset-alert
 - Command palette and the WAI-ARIA combobox pattern: https://blog.superhuman.com/how-to-build-a-remarkable-command-palette/ ; https://www.w3.org/WAI/ARIA/apg/patterns/combobox/
+- Apple Object Capture, best practices and object masking: https://developer.apple.com/videos/play/wwdc2023/10191 ; turntable masking: https://developer.apple.com/forums/thread/718215
+- Epic RealityScan, objects and backgrounds: https://dev.epicgames.com/documentation/realityscan-mobile/photogrammetry-objects-and-backgrounds ; still camera and spinning object: https://forums.unrealengine.com/t/issues-with-using-spinning-object-and-stationary-camera/2639816 ; scanning spray: https://forums.unrealengine.com/t/tutorial-using-scanning-spray-to-scan-shiny-objects/747793
+- Meshroom turntable tutorial: https://meshroom-manual.readthedocs.io/en/v19.01.45/tutorials/turntable/turntable.html
+- Agisoft Metashape automatic background masking: https://agisoft.freshdesk.com/support/solutions/articles/31000161958
+- COLMAP features (SIFT, ALIKED, LightGlue): https://colmap.github.io/features.html ; LightGlue: https://arxiv.org/pdf/2306.13643 ; matcher comparison on uniform texture: https://isprs-archives.copernicus.org/articles/XLIX-B2-2026/375/2026/isprs-archives-XLIX-B2-2026-375-2026.pdf
+- Gaussian splatting for transparent heritage objects: https://isprs-archives.copernicus.org/articles/XLIX-B2-2026/1363/2026/ ; Spark renderer for three.js: https://sparkjs.dev/ ; Brush: https://github.com/ArthurBrussee/brush
+- COLMAP releases (Windows CUDA builds): https://github.com/colmap/colmap/releases

@@ -1,4 +1,6 @@
 import json
+import shutil
+import subprocess
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -7,6 +9,9 @@ from pathlib import Path
 import pycolmap
 import trimesh
 
+from .cuda import NO_CUDA, dense_backend
+from .masks import drop_still_matches, write_still_camera_masks
+from .postprocess import ply_vertex_count
 from .storage import get_output_directory
 
 
@@ -38,11 +43,14 @@ class PhotogrammetryModel:
         """
         self.output_dir = get_output_directory(image_path)
         self.database_path = self.output_dir / "database.db"
-        self.image_dir = image_path
+        self.input_dir = image_path
+        # Every step after loading reads the workspace's copy, also when a resumed run skips loading.
+        self.image_dir = self.output_dir / "images"
         self.output_file = output_file
         self.sparse_dir = self.output_dir / "sparse"
         self.dense_dir = self.output_dir / "dense"
-        self.meshed_glb_path: Path = self.dense_dir / "meshed-poisson.glb"
+        self.meshed_path: Path = self.dense_dir / "meshed-poisson.ply"
+        self.fused_path = self.dense_dir / "fused.ply"  # here too, so a resumed run can mesh
         self.times = {}
 
         self.steps = {
@@ -61,6 +69,8 @@ class PhotogrammetryModel:
         if restart:
             self.step = PhotogrammetryStep.INIT
             self.times = {}
+            # COLMAP skips photos already in the database, so a restart starts from an empty one.
+            self.database_path.unlink(missing_ok=True)
         else:
             self.get_status()
 
@@ -73,12 +83,15 @@ class PhotogrammetryModel:
         else:
             self.reconstruction = pycolmap.Reconstruction(self.sparse_dir)
 
-        if pycolmap.get_num_cuda_devices() > 0:
-            self.device = "cuda"
-        else:
-            raise RuntimeError(
-                "No CUDA devices available for pycolmap. Please ensure that you have a compatible GPU and the necessary drivers installed."
-            )
+        # Dense matching needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
+        # With the program, the GPU steps (SIFT extraction and matching, patch match) run through
+        # it and the rest stays in pycolmap; the two read each other's files.
+        backend = dense_backend()
+        if backend is None:
+            raise RuntimeError(NO_CUDA)
+        self.program = None if backend == "pycolmap" else backend
+        self.device = "cuda" if self.program is None else "cpu"
+        self.mask_dir = self.output_dir / "masks"
 
     def get_status(self):
         try:
@@ -102,25 +115,75 @@ class PhotogrammetryModel:
             json.dump(status_json, f, indent=4)
 
     def load_images(self):
-        (self.output_dir / "images").mkdir(exist_ok=True)
-        for item in self.image_dir.iterdir():
+        self.image_dir.mkdir(exist_ok=True)
+        for item in self.input_dir.iterdir():
             if item.is_file():
-                item.copy_into(self.output_dir / "images")
+                item.copy_into(self.image_dir)
 
-        self.image_dir = self.output_dir / "images"
+    def run_program(self, command: str, *options: str) -> None:
+        """Runs a COLMAP command through its CUDA program; the output goes to the job log."""
+        try:
+            subprocess.run([self.program, command, *options], check=True)
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(
+                f"COLMAP's {command} stopped with exit code {error.returncode & 0xFFFFFFFF:#x} "
+                "(see the log above). If it stopped at once, this COLMAP build may not support the "
+                "GPU: 4.1 and newer need a GeForce RTX 20 series or newer, and older cards such as "
+                "the GTX 10 series need COLMAP 4.0.4."
+            ) from error
 
     def extract_features(self):
+        reader = pycolmap.ImageReaderOptions()
+        camera_mode = pycolmap.CameraMode.AUTO
+        shutil.rmtree(self.mask_dir, ignore_errors=True)  # masks of an earlier run must not linger
+        if masked := write_still_camera_masks(self.image_dir, self.mask_dir):
+            print(
+                f"The camera stood still while the object was turned: the unchanging background "
+                f"is hidden in {masked} photos, so only the object is matched."
+            )
+            reader.mask_path = str(self.mask_dir)
+            camera_mode = pycolmap.CameraMode.SINGLE  # one camera that never moved
+        if self.program:
+            still = ["--ImageReader.mask_path", str(self.mask_dir), "--ImageReader.single_camera", "1"]
+            self.run_program(
+                "feature_extractor",
+                "--database_path", str(self.database_path),
+                "--image_path", str(self.image_dir),
+                *(still if masked else []),
+            )  # fmt: skip
+            return
         pycolmap.extract_features(
             database_path=self.database_path,
             image_path=self.image_dir,
+            camera_mode=camera_mode,
+            reader_options=reader,
             device=self.device,
         )
 
     def feature_matching(self):
-        pycolmap.match_exhaustive(
-            database_path=self.database_path,
-            device=self.device,
-        )
+        # Still camera: drop the matches that stay put (background the masks missed) before the
+        # geometry is checked, or they would pin the photos to one spot.
+        still = self.mask_dir.is_dir()
+        if self.program:
+            self.run_program(
+                "exhaustive_matcher",
+                "--database_path", str(self.database_path),
+                "--FeatureMatching.skip_geometric_verification", "1" if still else "0",
+            )  # fmt: skip
+        else:
+            options = pycolmap.FeatureMatchingOptions()
+            options.skip_geometric_verification = still
+            pycolmap.match_exhaustive(
+                database_path=self.database_path,
+                matching_options=options,
+                device=self.device,
+            )
+        if not still:
+            return
+        pairs = self.output_dir / "pairs.txt"
+        removed, total = drop_still_matches(self.database_path, pairs)
+        print(f"Removed {removed} of {total} matches that did not move between photos.")
+        pycolmap.verify_matches(self.database_path, pairs)
 
     def sparse_reconstruction(self):
         maps = pycolmap.incremental_mapping(
@@ -129,10 +192,17 @@ class PhotogrammetryModel:
             output_path=self.output_dir,
         )
 
+        photos = sum(1 for p in self.image_dir.iterdir() if p.is_file())
         if not maps:
-            raise RuntimeError("Sparse reconstruction failed.")
+            raise RuntimeError(
+                f"None of the {photos} photos could be placed: they share too few recognisable "
+                "points. Shiny, dark, see-through or plain objects need help: stand the object on "
+                "a printed sheet that turns with it, or dust it with a matte spray, and take more "
+                "photos with more overlap (see the capture guide)."
+            )
 
         reconstruction = max(maps.values(), key=lambda r: r.num_reg_images())
+        print(f"Placed {reconstruction.num_reg_images()} of {photos} photos.")
         self.reconstruction = reconstruction
 
         reconstruction.write(self.sparse_dir)
@@ -145,6 +215,16 @@ class PhotogrammetryModel:
         )
 
     def patch_match(self):
+        if self.program:
+            self.run_program(
+                "patch_match_stereo",
+                "--workspace_path", str(self.dense_dir),
+                "--PatchMatchStereo.max_image_size", "1200",
+                "--PatchMatchStereo.geom_consistency", "1",
+                "--PatchMatchStereo.gpu_index", "0",
+            )  # fmt: skip
+            return
+
         options = pycolmap.PatchMatchOptions()
 
         options.max_image_size = 1200
@@ -165,6 +245,11 @@ class PhotogrammetryModel:
             input_type="geometric",
             output_type="ply",
         )
+        if ply_vertex_count(self.fused_path) == 0:  # Poisson meshing would crash on it
+            raise RuntimeError(
+                "Dense matching found no surface points. The photos may be too blurry or too far "
+                "apart, or the object too plain or shiny to match (see the capture guide)."
+            )
 
     def poisson_meshing(self):
         options = pycolmap.PoissonMeshingOptions()

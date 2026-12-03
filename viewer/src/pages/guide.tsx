@@ -11,6 +11,7 @@ const TIPS: { icon: IconName; title: string; points: string[] }[] = [
       'Circle the object at three heights: low, eye level and from above.',
       'Take a photo every 10 to 15 degrees, so 25 to 35 per circle.',
       'Each spot on the surface should appear in at least two sharp photos, and more is better.',
+      'No room to walk around? Keep the camera still and turn the object on a printed sheet or turntable that turns with it; Vitrine ignores everything that stays put.',
     ],
   },
   {
@@ -54,8 +55,8 @@ const TIPS: { icon: IconName; title: string; points: string[] }[] = [
     title: 'Pick a good subject',
     points: [
       'Matte, textured surfaces reconstruct best: stone, wood, clay, fabric.',
-      'Shiny, transparent or plain single-colour surfaces are hard for any photogrammetry.',
-      'The object must not move or change between photos.',
+      'Shiny, see-through or plain objects give too few points to track: dust them with a removable matte scanning spray, or stand them on a newspaper that turns with them.',
+      'The object must keep its shape between photos: nothing may bend, fold or swing.',
     ],
   },
 ];
