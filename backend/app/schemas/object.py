@@ -84,6 +84,14 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class CuratorIn(BaseModel):
+    """A colleague's account, created by a signed-in curator: there is no public sign-up."""
+
+    login: RequiredStr = Field(min_length=1, max_length=50)
+    display_name: RequiredStr = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=200)
+
+
 class ObjectRecord(BaseModel):
     """The museum record of an object. Every field is optional free text; empty fields are dropped."""
 

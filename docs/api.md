@@ -13,6 +13,8 @@ form `{"detail": "Readable message."}` (validation errors: `{"detail": [{"loc": 
 | POST | `/auth/login` | anyone, 10 tries/min per IP | `{login, password}` → user, sets the session cookie |
 | POST | `/auth/logout` | anyone | Ends the session (204) |
 | GET | `/auth/me` | curator | The signed-in user, or 401 |
+| GET | `/auth/curators` | curator | Every curator account |
+| POST | `/auth/curators` | curator | `{login, display_name, password}` (8+ characters) → the new curator (201); 409 if the login is taken. There is no public sign-up |
 
 ## Objects
 

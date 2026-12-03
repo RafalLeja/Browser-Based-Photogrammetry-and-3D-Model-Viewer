@@ -4,10 +4,10 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import delete, select
 
 from app.api.deps import SESSION_COOKIE, Curator, Db, SettingsDep, client_ip
-from app.core.security import burn_password_check, new_token, token_hash, verify_password
+from app.core.security import burn_password_check, hash_password, new_token, token_hash, verify_password
 from app.database.base import utcnow
-from app.models import AuthSession, User
-from app.schemas.object import LoginIn, UserOut
+from app.models import AuthSession, Password, User
+from app.schemas.object import CuratorIn, LoginIn, UserOut
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -55,4 +55,20 @@ def logout(request: Request, response: Response, db: Db) -> None:
 
 @router.get("/me", response_model=UserOut)
 def me(user: Curator) -> UserOut:
+    return user_out(user)
+
+
+@router.get("/curators", response_model=list[UserOut])
+def list_curators(_: Curator, db: Db) -> list[UserOut]:
+    return [user_out(user) for user in db.scalars(select(User).order_by(User.id))]
+
+
+@router.post("/curators", response_model=UserOut, status_code=201)
+def add_curator(body: CuratorIn, _: Curator, db: Db) -> UserOut:
+    if db.scalar(select(User.id).where(User.login == body.login)) is not None:
+        raise HTTPException(status_code=409, detail="That login is taken. Choose another one.")
+    user = User(login=body.login, display_name=body.display_name, role="curator")
+    user.password = Password(password_hash=hash_password(body.password))
+    db.add(user)
+    db.commit()
     return user_out(user)

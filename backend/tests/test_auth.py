@@ -56,3 +56,25 @@ def test_rate_limiter_forgets_visitors_whose_hits_expired() -> None:
     time.sleep(0.1)
     assert limiter.allow("9.9.9.9")
     assert set(limiter._hits) == {"9.9.9.9"}  # The two expired visitors no longer take memory.
+
+
+COLLEAGUE = {"login": "hanna", "display_name": "Hanna Nowak", "password": "a long enough secret"}
+
+
+def test_a_curator_adds_a_colleague_who_can_then_sign_in(curator: TestClient) -> None:
+    response = curator.post("/api/v1/auth/curators", json=COLLEAGUE)
+    assert response.status_code == 201, response.text
+    assert response.json()["display_name"] == "Hanna Nowak"
+    assert [u["login"] for u in curator.get("/api/v1/auth/curators").json()] == ["curator", "hanna"]
+
+    curator.post("/api/v1/auth/logout")
+    signed_in = curator.post("/api/v1/auth/login", json={"login": "hanna", "password": COLLEAGUE["password"]})
+    assert signed_in.status_code == 200 and signed_in.json()["role"] == "curator"
+
+
+def test_only_curators_add_curators_and_logins_stay_unique(client: TestClient) -> None:
+    assert client.post("/api/v1/auth/curators", json=COLLEAGUE).status_code == 401
+    assert client.get("/api/v1/auth/curators").status_code == 401
+    client.post("/api/v1/auth/login", json=CURATOR)
+    assert client.post("/api/v1/auth/curators", json={**COLLEAGUE, "login": "curator"}).status_code == 409
+    assert client.post("/api/v1/auth/curators", json={**COLLEAGUE, "password": "short"}).status_code == 422

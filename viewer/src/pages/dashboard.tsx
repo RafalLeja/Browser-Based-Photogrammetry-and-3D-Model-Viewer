@@ -1,10 +1,10 @@
 // The curator dashboard: the collection, the reconstruction work behind it and how visitors use
 // it. Charts are plain SVG and HTML with a hover layer and a table view, in validated colours.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, type NoteCategory, type Stats } from '../api';
 import { Icon } from '../components/icon';
-import { ErrorState, useAsync, useDocumentTitle, useInterval } from '../components/ui';
+import { ErrorState, Notice, useAsync, useDocumentTitle, useInterval, useToast } from '../components/ui';
 import { formatBytes, formatCount, formatDuration, formatRelative, niceTicks } from '../lib/format';
 import { NOTE_CATEGORIES } from '../lib/museum';
 import { StatusBadge } from './jobs';
@@ -44,6 +44,69 @@ function Card({ title, subtitle, children, action }: { title: string; subtitle?:
       </header>
       {children}
     </section>
+  );
+}
+
+/** Curators add accounts for colleagues; there is no public sign-up, so strangers cannot edit the collection. */
+function Curators() {
+  const curators = useAsync(() => api.curators(), []);
+  const toast = useToast();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setBusy(true);
+    setError('');
+    try {
+      const user = await api.addCurator({
+        display_name: String(data.get('display_name') ?? ''),
+        login: String(data.get('login') ?? ''),
+        password: String(data.get('password') ?? ''),
+      });
+      form.reset();
+      curators.reload();
+      toast(`${user.display_name} can now sign in`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="Curators" subtitle="Everyone who may upload, edit and add notes">
+      {curators.data ? (
+        <ul className="recent-list">
+          {curators.data.map((c) => (
+            <li key={c.id}>
+              <span className="top-title">{c.display_name}</span>
+              <span className="muted small">{c.login}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <form className="group" onSubmit={submit} aria-label="Add a curator">
+        <div className="field">
+          <label htmlFor="curator-name">Name</label>
+          <input id="curator-name" name="display_name" className="input" maxLength={80} required />
+        </div>
+        <div className="field">
+          <label htmlFor="curator-login">Login</label>
+          <input id="curator-login" name="login" className="input" autoComplete="off" maxLength={50} required />
+        </div>
+        <div className="field">
+          <label htmlFor="curator-password">Password</label>
+          <input id="curator-password" name="password" className="input" type="password" autoComplete="new-password" minLength={8} required />
+        </div>
+        {error ? <Notice kind="danger">{error}</Notice> : null}
+        <button type="submit" className="btn btn-sm" disabled={busy}>
+          <Icon name="plus" /> {busy ? 'Adding…' : 'Add curator'}
+        </button>
+      </form>
+    </Card>
   );
 }
 
@@ -351,6 +414,8 @@ export function Dashboard() {
                   <p className="muted small">No reconstructions yet.</p>
                 )}
               </Card>
+
+              <Curators />
             </div>
           </>
         )}

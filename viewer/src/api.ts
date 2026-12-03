@@ -189,6 +189,8 @@ export const api = {
   me: () => request<User>('/auth/me'),
   login: (login: string, password: string) => request<User>('/auth/login', json('POST', { login, password })),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  curators: () => request<User[]>('/auth/curators'),
+  addCurator: (body: { login: string; display_name: string; password: string }) => request<User>('/auth/curators', json('POST', body)),
 
   objects: (query: ObjectQuery = {}) => {
     const params = new URLSearchParams();
