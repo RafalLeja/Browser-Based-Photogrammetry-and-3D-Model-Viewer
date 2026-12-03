@@ -7,7 +7,6 @@ from enum import Enum
 from pathlib import Path
 
 import pycolmap
-import trimesh
 
 from .cuda import NO_CUDA, dense_backend
 from .masks import drop_still_matches, write_still_camera_masks
@@ -26,9 +25,8 @@ class PhotogrammetryStep(Enum):
     PATCH_MATCHING = 8
     STEREO_FUSION = 9
     POISSON_MESHING = 10
-    CONVERT_TO_GLB = 11
-    EXPORT_DENSE_MODEL = 12
-    FINISHED = 13
+    EXPORT_DENSE_MODEL = 11
+    FINISHED = 12
 
 
 class PhotogrammetryModel:
@@ -63,7 +61,6 @@ class PhotogrammetryModel:
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
-            PhotogrammetryStep.CONVERT_TO_GLB: self.convert_to_glb,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
         }
         if restart:
@@ -265,11 +262,7 @@ class PhotogrammetryModel:
             options=options,
         )
 
-        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
-
-    def convert_to_glb(self):
-        trimesh_mesh = trimesh.load_mesh(self.meshed_ply_path)
-        trimesh_mesh.export(self.meshed_glb_path, file_type="glb")
+        self.meshed_path = self.dense_dir / "meshed-poisson.ply"
 
     def export_sparse_model(self):
         if self.output_file is None:
@@ -287,10 +280,10 @@ class PhotogrammetryModel:
         if self.output_file is None:
             return
 
-        if self.meshed_glb_path.exists():
+        if self.meshed_path.exists():
             print(f"Exporting dense model to {self.output_file}")
             self.output_file.parent.mkdir(parents=True, exist_ok=True)
-            self.meshed_glb_path.copy(self.output_file)
+            self.meshed_path.copy(self.output_file)
             return
 
         raise RuntimeError("No dense reconstruction available; run pipeline first.")
