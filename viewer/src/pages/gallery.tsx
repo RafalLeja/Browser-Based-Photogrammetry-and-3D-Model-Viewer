@@ -1,13 +1,7 @@
 import { Link } from 'react-router-dom';
+import { MODELS_LIST } from '../data/models';
 
 export function Gallery() {
-  const items = [
-    { title: "Damaged Helmet", date: "12.11.2026", tags: ["NEW"] },
-    { title: "Fossil Oyster", date: "Jurassic period", tags: ["NATURAL HISTORY", "PROCESSING"] },
-    { title: "Terracotta Figures", date: "3rd century BCE", tags: ["SCULPTURE"] },
-    { title: "Mourning Figure", date: "Late 19th century", tags: ["SCULPTURE"] },
-  ];
-
   return (
     <>
       <section className="hero">
@@ -35,21 +29,42 @@ export function Gallery() {
       </section>
 
       <div className="grid-header">
-        <span className="item-count">8 objects</span>
+        <span className="item-count">{MODELS_LIST.length} objects</span>
         <span className="view-mode">Interactive 3D records</span>
       </div>
 
       <section className="items-grid">
-        {items.map((item, index) => (
-          <Link to="/viewer" key={index} style={{ textDecoration: 'none', color: 'inherit' }}>
+        {MODELS_LIST.map((item) => (
+          <Link
+            to={`/viewer?model=${encodeURIComponent(item.id)}`}
+            key={item.id}
+            style={{ textDecoration: 'none', color: 'inherit' }}
+          >
             <div className="card">
-              <div className="card-image-placeholder">
-                <div className="tags">
-                  {item.tags.map(tag => (
-                    <span key={tag} className="tag">{tag}</span>
+              <div className="card-image-placeholder" style={{ position: 'relative', overflow: 'hidden' }}>
+                {item.thumbnail && (
+                  <img
+                    src={item.thumbnail}
+                    alt={item.title}
+                    loading="lazy"
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      display: 'block',
+                    }}
+                  />
+                )}
+
+                <div className="tags" style={{ position: 'absolute', top: '12px', left: '12px', zIndex: 1 }}>
+                  {item.tags.map((tag) => (
+                    <span key={tag} className="tag">
+                      {tag}
+                    </span>
                   ))}
                 </div>
               </div>
+
               <div className="card-info">
                 <h3 className="card-title">{item.title}</h3>
                 <p className="card-date">{item.date}</p>
