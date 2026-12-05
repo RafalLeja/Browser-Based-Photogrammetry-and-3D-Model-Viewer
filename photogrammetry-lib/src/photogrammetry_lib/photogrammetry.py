@@ -26,8 +26,12 @@ PIPELINE_VERSION = 5
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
 # matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
 # them and all 19 with 1861 points with them. COLMAP's GPU SIFT has neither, so the CPU extracts.
+# At 2400 px (COLMAP's "high" preset) rather than its default 3200, a 12 MP phone photo takes 30%
+# less time: 41 statue photos gave 40,428 points against 40,836, all placed, as accurately.
+FEATURE_SIZE = 2400
 SIFT_OPTIONS = (
     "--FeatureExtraction.use_gpu", "0",
+    "--FeatureExtraction.max_image_size", str(FEATURE_SIZE),
     "--SiftExtraction.estimate_affine_shape", "1",
     "--SiftExtraction.domain_size_pooling", "1",
 )  # fmt: skip
@@ -194,6 +198,7 @@ class PhotogrammetryModel:
                 )  # fmt: skip
                 continue
             extraction = pycolmap.FeatureExtractionOptions()
+            extraction.max_image_size = FEATURE_SIZE
             extraction.sift.estimate_affine_shape = extraction.sift.domain_size_pooling = True
             pycolmap.extract_features(
                 database_path=self.database_path,
