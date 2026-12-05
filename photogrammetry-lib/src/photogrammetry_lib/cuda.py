@@ -1,18 +1,15 @@
-"""Finds a CUDA build of COLMAP: dense matching (patch match stereo) only runs on an NVIDIA GPU.
+"""Where dense matching runs. COLMAP's patch match stereo needs an NVIDIA GPU with CUDA.
 
 pycolmap's wheels include CUDA only on Linux (the pycolmap-cuda12 package). Elsewhere, for example
 on Windows, every other step runs on pycolmap's CPU build and the dense step calls the `colmap`
-program from COLMAP's CUDA release, found through the COLMAP_BIN variable or the PATH.
+program from COLMAP's CUDA release, found through the COLMAP_BIN variable or the PATH. Without
+either, the pipeline still runs, on any computer: depth from single photos (see depth.py) takes
+the place of patch match.
 """
 
 import os
 import shutil
 import subprocess
-
-NO_CUDA = (
-    "no CUDA build of COLMAP was found: pycolmap was built without CUDA, and COLMAP_BIN does not "
-    "point to the colmap program of COLMAP's CUDA release"
-)
 
 
 def colmap_program() -> str | None:
@@ -38,8 +35,8 @@ def dense_backend() -> str | None:
 
 
 def describe() -> str:
-    """One line for the API's log. Raises RuntimeError when no CUDA build is available."""
+    """One line for the API's log: where the dense step runs. Raises ImportError without pycolmap."""
     backend = dense_backend()
     if backend is None:
-        raise RuntimeError(NO_CUDA)
+        return "pycolmap on the CPU, with depth from Depth Anything (no CUDA build of COLMAP was found)"
     return "pycolmap with CUDA" if backend == "pycolmap" else f"COLMAP with CUDA ({backend})"

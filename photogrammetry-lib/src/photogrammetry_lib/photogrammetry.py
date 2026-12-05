@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -8,10 +9,19 @@ from pathlib import Path
 
 import pycolmap
 
-from .cuda import NO_CUDA, dense_backend
+from .cameras import camera_groups, read_cameras
+from .cuda import dense_backend
+from .depth import write_depth_maps
 from .masks import drop_still_matches, write_still_camera_masks
-from .postprocess import ply_vertex_count
+from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
+from .vision import write_subject_masks
+
+
+# Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
+# 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
+# Poisson depth that matches the cloud's noise.
+PIPELINE_VERSION = 4
 
 
 class PhotogrammetryStep(Enum):
@@ -63,16 +73,24 @@ class PhotogrammetryModel:
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
         }
+        if not restart:
+            self.get_status()
+            # Workspaces are keyed by the photos, so the same upload again resumes the old run: one
+            # left by an older pipeline starts over instead of repeating what that version got wrong.
+            restart = self.version != PIPELINE_VERSION
         if restart:
             self.step = PhotogrammetryStep.INIT
             self.times = {}
             # COLMAP skips photos already in the database, so a restart starts from an empty one.
             self.database_path.unlink(missing_ok=True)
-        else:
-            self.get_status()
+            # Patch match also skips views whose depth maps exist: old ones must not be reused.
+            for old in (self.sparse_dir, self.dense_dir):
+                shutil.rmtree(old, ignore_errors=True)
 
+        # The cameras are written before SPARSE_RECONSTRUCTION is saved as done, so a run that
+        # stopped right after it must load them too: the export step that comes next needs them.
         if (
-            self.step.value < PhotogrammetryStep.EXPORT_SPARSE_MODEL.value
+            self.step.value < PhotogrammetryStep.SPARSE_RECONSTRUCTION.value
             or not self.sparse_dir.exists()
         ):
             self.reconstruction: pycolmap.Reconstruction | None = None
@@ -80,15 +98,16 @@ class PhotogrammetryModel:
         else:
             self.reconstruction = pycolmap.Reconstruction(self.sparse_dir)
 
-        # Dense matching needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
+        # Patch match needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
         # With the program, the GPU steps (SIFT extraction and matching, patch match) run through
-        # it and the rest stays in pycolmap; the two read each other's files.
-        backend = dense_backend()
-        if backend is None:
-            raise RuntimeError(NO_CUDA)
-        self.program = None if backend == "pycolmap" else backend
-        self.device = "cuda" if self.program is None else "cpu"
-        self.mask_dir = self.output_dir / "masks"
+        # it and the rest stays in pycolmap; the two read each other's files. Without CUDA every
+        # step runs on the CPU, and depth from single photos replaces patch match (see depth.py).
+        self.backend = dense_backend()
+        self.program = None if self.backend in (None, "pycolmap") else self.backend
+        self.device = "cuda" if self.backend == "pycolmap" else "cpu"
+        self.mask_dir = self.output_dir / "masks"  # still camera: what never moves (masks.py)
+        self.outline_dir = self.dense_dir / "masks"  # the object's outline, for fusion (vision.py)
+        self.alpha_dir = self.dense_dir / "alpha"  # the same outline, soft, for Gaussian splats
 
     def get_status(self):
         try:
@@ -96,16 +115,19 @@ class PhotogrammetryModel:
                 status_json = json.load(f)
                 self.times = status_json.get("times", {})
                 self.step = PhotogrammetryStep[status_json.get("step", "INIT")]
+                self.version = status_json.get("version", 1)
         except Exception as e:
             print(f"Warning: Failed to read status file: {e}")
             self.step = PhotogrammetryStep.INIT
             self.times = {}
+            self.version = PIPELINE_VERSION
             self.save_status()
 
     def save_status(self):
         status_json = {
             "step": self.step.name,
             "times": self.times,
+            "version": PIPELINE_VERSION,
         }
 
         with open(self.output_dir / "status.json", "w") as f:
@@ -119,19 +141,20 @@ class PhotogrammetryModel:
 
     def run_program(self, command: str, *options: str) -> None:
         """Runs a COLMAP command through its CUDA program; the output goes to the job log."""
-        try:
-            subprocess.run([self.program, command, *options], check=True)
-        except subprocess.CalledProcessError as error:
+        self.wait_program(command, subprocess.Popen([self.program, command, *options]))
+
+    @staticmethod
+    def wait_program(command: str, process: subprocess.Popen) -> None:
+        if code := process.wait():
             raise RuntimeError(
-                f"COLMAP's {command} stopped with exit code {error.returncode & 0xFFFFFFFF:#x} "
+                f"COLMAP's {command} stopped with exit code {code & 0xFFFFFFFF:#x} "
                 "(see the log above). If it stopped at once, this COLMAP build may not support the "
                 "GPU: 4.1 and newer need a GeForce RTX 20 series or newer, and older cards such as "
                 "the GTX 10 series need COLMAP 4.0.4."
-            ) from error
+            )
 
     def extract_features(self):
         reader = pycolmap.ImageReaderOptions()
-        camera_mode = pycolmap.CameraMode.AUTO
         shutil.rmtree(self.mask_dir, ignore_errors=True)  # masks of an earlier run must not linger
         if masked := write_still_camera_masks(self.image_dir, self.mask_dir):
             print(
@@ -139,23 +162,34 @@ class PhotogrammetryModel:
                 f"is hidden in {masked} photos, so only the object is matched."
             )
             reader.mask_path = str(self.mask_dir)
-            camera_mode = pycolmap.CameraMode.SINGLE  # one camera that never moved
-        if self.program:
-            still = ["--ImageReader.mask_path", str(self.mask_dir), "--ImageReader.single_camera", "1"]
-            self.run_program(
-                "feature_extractor",
-                "--database_path", str(self.database_path),
-                "--image_path", str(self.image_dir),
-                *(still if masked else []),
-            )  # fmt: skip
-            return
-        pycolmap.extract_features(
-            database_path=self.database_path,
-            image_path=self.image_dir,
-            camera_mode=camera_mode,
-            reader_options=reader,
-            device=self.device,
-        )
+        # Photos from one camera and lens share one camera (see cameras.py); a still camera's
+        # photos are one such group. One extraction per group, as COLMAP sets cameras per run.
+        shared, alone = camera_groups(read_cameras(self.image_dir))
+        if shared:
+            print(f"{sum(map(len, shared))} photos share {len(shared)} camera(s): same size and lens.")
+        runs = [(names, True) for names in shared] + ([(alone, False)] if alone else [])
+        for names, single in runs:
+            if self.program:
+                image_list = self.output_dir / "image-list.txt"
+                image_list.write_text("\n".join(names) + "\n", encoding="utf-8")
+                still = ["--ImageReader.mask_path", str(self.mask_dir)] if masked else []
+                self.run_program(
+                    "feature_extractor",
+                    "--database_path", str(self.database_path),
+                    "--image_path", str(self.image_dir),
+                    "--image_list_path", str(image_list),
+                    "--ImageReader.single_camera", "1" if single else "0",
+                    *still,
+                )  # fmt: skip
+                continue
+            pycolmap.extract_features(
+                database_path=self.database_path,
+                image_path=self.image_dir,
+                image_names=names,
+                camera_mode=pycolmap.CameraMode.SINGLE if single else pycolmap.CameraMode.AUTO,
+                reader_options=reader,
+                device=self.device,
+            )
 
     def feature_matching(self):
         # Still camera: drop the matches that stay put (background the masks missed) before the
@@ -211,17 +245,46 @@ class PhotogrammetryModel:
             image_path=self.image_dir,
         )
 
+    def outline_subject(self) -> None:
+        """Masks the background in every undistorted photo, when the AI model can run (vision.py)."""
+        try:
+            masked = write_subject_masks(self.dense_dir / "images", self.outline_dir, self.alpha_dir)
+        except Exception as error:  # the outlines make a cleaner model; it works without them
+            for folder in (self.outline_dir, self.alpha_dir):
+                shutil.rmtree(folder, ignore_errors=True)  # partial outlines would hide parts of the object
+            print(f"The object could not be outlined, so the background stays in ({error}).")
+            return
+        print(f"Outlined the object in {masked} photos: the floor and the room stay out of the model.")
+
     def patch_match(self):
+        if self.backend is None:
+            self.outline_subject()
+            made = write_depth_maps(self.dense_dir, self.alpha_dir if self.alpha_dir.is_dir() else None)
+            if made < 2:
+                raise RuntimeError(
+                    "Depth could not be estimated: too few photos share enough points. Take more "
+                    "photos with more overlap (see the capture guide)."
+                )
+            print(f"No CUDA GPU, so depth comes from Depth Anything: {made} photos have depth maps.")
+            return
+
+        # The GPU matches while the CPU outlines the object: the outlines cost no extra time.
         if self.program:
-            self.run_program(
-                "patch_match_stereo",
+            options = [
                 "--workspace_path", str(self.dense_dir),
                 "--PatchMatchStereo.max_image_size", "1200",
                 "--PatchMatchStereo.geom_consistency", "1",
                 "--PatchMatchStereo.gpu_index", "0",
-            )  # fmt: skip
+            ]  # fmt: skip
+            process = subprocess.Popen([self.program, "patch_match_stereo", *options])
+            try:
+                self.outline_subject()
+            finally:
+                self.wait_program("patch_match_stereo", process)
             return
 
+        outlining = threading.Thread(target=self.outline_subject)
+        outlining.start()
         options = pycolmap.PatchMatchOptions()
 
         options.max_image_size = 1200
@@ -232,15 +295,25 @@ class PhotogrammetryModel:
             workspace_path=self.dense_dir,
             options=options,
         )
+        outlining.join()
 
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"
+        options = pycolmap.StereoFusionOptions()
+        if self.outline_dir.is_dir():
+            options.mask_path = str(self.outline_dir)
+        if self.backend is None:
+            # Depth from single photos: a point needs 3 photos that agree, not 5. Looser depth or
+            # normal limits only let in noise, which coarsens the Poisson depth (tried on Jake: 0.05
+            # and 25° gave depth 6 and a bulky shape; COLMAP's 0.01 and 10° gave depth 7).
+            options.min_num_pixels = 3
 
         pycolmap.stereo_fusion(
             workspace_path=self.dense_dir,
             output_path=self.fused_path,
             input_type="geometric",
             output_type="ply",
+            options=options,
         )
         if ply_vertex_count(self.fused_path) == 0:  # Poisson meshing would crash on it
             raise RuntimeError(
@@ -251,9 +324,12 @@ class PhotogrammetryModel:
     def poisson_meshing(self):
         options = pycolmap.PoissonMeshingOptions()
 
-        options.depth = 13
+        # COLMAP's defaults (depth 13, trim 10) left a plain plush toy pitted and full of holes,
+        # where its fabric gave few points; trim 7 closed it. The depth follows the cloud's noise.
+        options.depth = poisson_depth(read_ply(self.fused_path).vertices)
+        print(f"Poisson depth {options.depth}, matched to the noise of the dense points.")
         options.point_weight = 1.0
-        options.trim = 10.0
+        options.trim = 7.0
         options.color = True
 
         pycolmap.poisson_meshing(
@@ -263,6 +339,12 @@ class PhotogrammetryModel:
         )
 
         self.meshed_path = self.dense_dir / "meshed-poisson.ply"
+        if ply_vertex_count(self.meshed_path) == 0:  # trimmed away: too few points to hold a surface
+            raise RuntimeError(
+                f"Dense matching found only {ply_vertex_count(self.fused_path)} surface points, too "
+                "few to build a surface. The photos may be too small, blurry or far apart, or the "
+                "object too plain or shiny to match (see the capture guide)."
+            )
 
     def export_sparse_model(self):
         if self.output_file is None:

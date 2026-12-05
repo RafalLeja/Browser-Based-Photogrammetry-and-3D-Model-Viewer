@@ -42,7 +42,8 @@ class Settings:
     storage_dir: Path = BACKEND_ROOT / "storage"
     samples_dir: Path = REPO_ROOT / "samples"
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
-    # auto: COLMAP when pycolmap sees a CUDA GPU, otherwise the labelled demo pipeline.
+    # auto: the real pipeline wherever pycolmap loads (on a CUDA GPU or the CPU), otherwise the
+    # labelled demo pipeline.
     pipeline: str = "auto"
     embedded_worker: bool = True
     demo_stage_seconds: float = 1.5

@@ -47,7 +47,7 @@ export function OverviewPanel(props: {
     <>
       {object.is_demo ? (
         <Notice kind="warning">
-          <strong>Demo reconstruction.</strong> This server had no CUDA build of COLMAP, so the demo pipeline published a sample scan instead of a model built from the uploaded photos.
+          <strong>Demo reconstruction.</strong> This server could not run COLMAP, so the demo pipeline published a sample scan instead of a model built from the uploaded photos.
         </Notice>
       ) : null}
       {object.description ? <p style={{ whiteSpace: 'pre-wrap' }}>{object.description}</p> : <p className="muted">No description yet.</p>}

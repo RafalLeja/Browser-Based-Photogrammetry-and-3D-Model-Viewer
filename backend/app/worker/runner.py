@@ -66,9 +66,8 @@ def detect_colmap() -> tuple[bool, str]:
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, f"pycolmap could not be started ({error})"
     if result.returncode != 0:
-        # The exception's own line says why: no pycolmap, a DLL that failed to load, no CUDA build.
-        last = (result.stderr.strip().splitlines() or ["pycolmap could not load"])[-1]
-        return False, last.removeprefix("RuntimeError: ")
+        # The exception's own line says why: no pycolmap, or a DLL that failed to load.
+        return False, (result.stderr.strip().splitlines() or ["pycolmap could not load"])[-1]
     return True, result.stdout.strip().splitlines()[-1]
 
 
@@ -306,7 +305,7 @@ class Worker:
         self.sessions = sessions
         self.settings = settings
         self.mode: str | None = None
-        self.reason = "checking for a CUDA GPU"
+        self.reason = "checking where reconstruction runs"
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None

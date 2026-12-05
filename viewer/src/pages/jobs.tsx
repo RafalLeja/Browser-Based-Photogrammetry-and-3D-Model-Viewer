@@ -118,7 +118,7 @@ export function JobPage() {
 
               {data.pipeline === 'demo' ? (
                 <Notice kind="warning">
-                  <strong>Demo pipeline.</strong> The server has no CUDA build of COLMAP, so these stages are simulated and a sample scan is published. The log says why; the deployment guide shows how to set up COLMAP with an NVIDIA GPU.
+                  <strong>Demo pipeline.</strong> The server could not load COLMAP (pycolmap), or was set to the demo, so these stages are simulated and a sample scan is published. The log says why; the deployment guide shows how to set up the real pipeline, which runs on any computer.
                 </Notice>
               ) : null}
               {data.error ? <Notice kind="danger">{data.error}</Notice> : null}
@@ -152,7 +152,7 @@ export function JobPage() {
                 </div>
                 <div className="fact">
                   <dt>Pipeline</dt>
-                  <dd>{data.pipeline === 'colmap' ? 'COLMAP (CUDA)' : data.pipeline === 'demo' ? 'Demo' : 'Waiting for a worker'}</dd>
+                  <dd>{data.pipeline === 'colmap' ? 'COLMAP' : data.pipeline === 'demo' ? 'Demo' : 'Waiting for a worker'}</dd>
                 </div>
                 <div className="fact">
                   <dt>Submitted</dt>

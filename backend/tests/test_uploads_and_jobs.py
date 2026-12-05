@@ -242,7 +242,12 @@ def test_the_pipeline_check_reports_the_real_reason(monkeypatch) -> None:  # noq
     assert runner.detect_colmap() == (True, "COLMAP with CUDA (C:/colmap/bin/colmap.exe)")
     assert runner.resolve_mode("auto")[0] == "colmap"
 
-    failure = "Traceback (most recent call last):\n  ...\nRuntimeError: no CUDA build of COLMAP was found: x\n"
+    cpu = "pycolmap on the CPU, with depth from Depth Anything (no CUDA build of COLMAP was found)"
+    monkeypatch.setattr(runner.subprocess, "run", probe(stdout=cpu + "\n"))
+    assert runner.resolve_mode("auto") == ("colmap", cpu)  # a real reconstruction needs no GPU
+
+    failure = "Traceback (most recent call last):\n  ...\nModuleNotFoundError: No module named 'pycolmap'\n"
     monkeypatch.setattr(runner.subprocess, "run", probe(stderr=failure, code=1))
-    assert runner.detect_colmap() == (False, "no CUDA build of COLMAP was found: x")
-    assert runner.resolve_mode("auto") == ("demo", "no CUDA build of COLMAP was found: x, so the demo pipeline runs instead")
+    missing = "ModuleNotFoundError: No module named 'pycolmap'"
+    assert runner.detect_colmap() == (False, missing)
+    assert runner.resolve_mode("auto") == ("demo", f"{missing}, so the demo pipeline runs instead")

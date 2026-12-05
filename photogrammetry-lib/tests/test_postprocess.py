@@ -1,5 +1,6 @@
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -12,11 +13,13 @@ from photogrammetry_lib.postprocess import (
     convergence_point,
     crop_cylinder,
     decimate,
+    ground_plane,
     largest_component,
     main,
     mean_camera_up,
     orient_up,
     ply_vertex_count,
+    poisson_depth,
     postprocess,
     read_ply,
     rotation_between,
@@ -218,6 +221,77 @@ def test_auto_crop_centres_on_the_cameras_target() -> None:
     assert radius == pytest.approx(2.0)
 
 
+def floor(size=8.0, cells=60, y=0.0) -> Mesh:
+    """A flat grid of `cells` x `cells` squares at height `y`."""
+    ticks = np.linspace(-size / 2, size / 2, cells + 1)
+    x, z = np.meshgrid(ticks, ticks, indexing="ij")
+    vertices = np.column_stack([x.ravel(), np.full(x.size, y), z.ravel()])
+    i, j = np.meshgrid(np.arange(cells), np.arange(cells), indexing="ij")
+    a = (i * (cells + 1) + j).ravel()
+    faces = np.vstack([np.column_stack([a, a + 1, a + cells + 1]), np.column_stack([a + 1, a + cells + 2, a + cells + 1])])
+    return Mesh(vertices, faces, np.full((len(vertices), 3), 90, np.uint8))
+
+
+def orbit(up_error_deg: float) -> Cameras:
+    """16 cameras circling the origin from above, rolled so their mean up is off by `up_error_deg`."""
+    tilt = rotation_between(np.array([0.0, 1.0, 0.0]), [np.sin(np.radians(up_error_deg)), np.cos(np.radians(up_error_deg)), 0.0])
+    angles = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    centers = np.column_stack([4 * np.cos(angles), np.full(16, 3.0), 4 * np.sin(angles)])
+    rotations = []
+    for center in centers:
+        forward = -center / np.linalg.norm(center)
+        right = np.cross(tilt @ [0.0, -1.0, 0.0], forward)
+        right /= np.linalg.norm(right)
+        rotations.append(np.vstack([right, np.cross(forward, right), forward]))
+    return Cameras(np.array(rotations), centers)
+
+
+def test_ground_plane_is_found_under_the_object_and_nowhere_else() -> None:
+    object_on_floor = merge(floor(), Mesh(sphere().vertices + np.array([0, 1, 0]), sphere().faces, sphere().colors))
+    normal, height, _ = ground_plane(object_on_floor.vertices, np.array([0.2, 1.0, 0.0]))
+    assert np.allclose(normal, [0, 1, 0], atol=1e-6)
+    assert height == pytest.approx(0, abs=1e-3)
+
+    up = np.array([0.0, 1.0, 0.0])
+    assert ground_plane(sphere().vertices, up) is None  # no plane at all
+    wall = Mesh(floor().vertices[:, [1, 0, 2]], floor().faces, floor().colors)  # the plane x = 0: no floor
+    assert ground_plane(merge(wall, sphere()).vertices, up) is None
+    # The flat top of an object on its own: nearly everything else is below it.
+    assert ground_plane(merge(floor(size=2, y=1), Mesh(sphere().vertices * [1, 3, 1], sphere().faces, sphere().colors)).vertices, up) is None
+
+
+def test_postprocess_cuts_the_floor_away_and_stands_the_object_on_it(tmp_path: Path) -> None:
+    ball = Mesh(sphere().vertices * 0.5 + [0, 0.5, 0], sphere().faces, sphere().colors)  # 1 wide, on the floor
+    scan = merge(floor(cells=100), ball)  # more triangles than the ball: without the cut, the floor wins
+    cameras = orbit(up_error_deg=12)
+    camera_up = mean_camera_up(cameras.rotations)
+    assert np.degrees(np.arccos(camera_up @ [0, 1, 0])) > 8  # the cameras alone get "up" wrong
+
+    manifest = postprocess(scan, tmp_path / "model.glb", up=camera_up, cameras=cameras, target_triangles=10**6)
+    assert manifest["ground_removed"] is True
+    assert np.allclose(manifest["up"], [0, 1, 0], atol=1e-6)  # the floor's normal won
+    gltf, _ = read_glb(tmp_path / "model.glb")
+    position = gltf["accessors"][gltf["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    width = np.subtract(position["max"], position["min"])
+    assert width[[0, 2]] == pytest.approx([1, 1], abs=0.02)  # the ball, not the 8-wide floor
+    assert 0.9 < width[1] < 1  # only the sliver that touched the floor is gone
+
+    kept = postprocess(scan, tmp_path / "all.glb", up=np.array([0.0, 1.0, 0.0]))  # without cameras: as before
+    assert kept["ground_removed"] is False
+    assert kept["triangles"] == len(scan.faces) - len(ball.faces)
+
+
+def test_the_sparse_points_give_up_when_the_outlines_kept_the_floor_out(tmp_path: Path) -> None:
+    ball = Mesh(sphere().vertices * 0.5 + [0, 0.5, 0], sphere().faces, sphere().colors)  # no floor in it
+    seen = merge(floor(cells=40), ball).vertices  # COLMAP's sparse points still show the floor
+    cameras = replace(orbit(up_error_deg=12), points=seen)
+
+    manifest = postprocess(ball, tmp_path / "model.glb", up=mean_camera_up(cameras.rotations), cameras=cameras, target_triangles=10**6)
+
+    assert np.allclose(manifest["up"], [0, 1, 0], atol=1e-6)  # the floor's normal, not the cameras' 12° off
+    assert manifest["ground_removed"] is True
+
+
 def test_ply_vertex_count_reads_only_the_header(tmp_path: Path) -> None:
     header = "ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nend_header\n"
     empty = tmp_path / "empty.ply"
@@ -299,3 +373,50 @@ def test_postprocess_textures_in_colmaps_frame_and_falls_back_without_colmap(tmp
     monkeypatch.delenv("COLMAP_BIN")
     monkeypatch.setenv("PATH", "")
     assert postprocess(scan, tmp_path / "none.glb", workspace=tmp_path, **options)["textured"] is False
+
+
+def test_a_crop_that_misses_the_object_is_skipped(tmp_path: Path) -> None:
+    # Photos all taken from one side (a relief on a wall) give a target off the object; the crop
+    # around it held nothing, and the job failed with a numpy error after a long reconstruction.
+    ball = Mesh(sphere().vertices + np.array([20.0, 0, 0]), sphere().faces, sphere().colors)
+    cameras = orbit(up_error_deg=0)
+    manifest = postprocess(ball, tmp_path / "model.glb", up=mean_camera_up(cameras.rotations), cameras=cameras)
+    assert manifest["crop"] is None
+    assert manifest["triangles"] == len(ball.faces)
+
+
+def test_after_the_outlines_the_crop_cuts_nothing(tmp_path: Path) -> None:
+    # Jake's paws lie flat on the floor and reached past the crop (half the cameras' distance), which
+    # cut all four off. The outlines already kept the room out, so nothing needs cropping.
+    long_object = Mesh(sphere().vertices * [3, 0.5, 0.5] + [0, 0.5, 0], sphere().faces, sphere().colors)  # 6 long
+    cameras = orbit(up_error_deg=0)  # 4 away: the crop's radius is 2
+    options = {"up": mean_camera_up(cameras.rotations), "cameras": cameras, "target_triangles": 10**6}
+
+    cropped = postprocess(long_object, tmp_path / "cropped.glb", **options)
+    whole = postprocess(long_object, tmp_path / "whole.glb", outlined=True, **options)
+
+    assert np.ptp(np.array(cropped["bounds"])[:, 0]) < 4.1  # without outlines, as before
+    assert np.ptp(np.array(whole["bounds"])[:, 0]) == pytest.approx(6, abs=0.01)
+    assert whole["crop"] is None
+
+
+def test_poisson_depth_follows_the_noise_of_the_cloud() -> None:
+    # A 1 x 1 sheet sampled every 2 mm: the noisier its points, the coarser the grid that fits it.
+    u, v = np.meshgrid(np.linspace(0, 1, 500), np.linspace(0, 1, 500))
+    sheet = np.column_stack([u.ravel(), v.ravel(), np.zeros(u.size)])
+    rng = np.random.default_rng(0)
+    depths = [poisson_depth(sheet + [0, 0, 1] * rng.normal(0, noise, (len(sheet), 1))) for noise in (0.0, 0.001, 0.004)]
+    assert depths[0] == 8  # clean: cells of twice the 2 mm spacing, 1.1 / 0.004 = 2 ** 8.1
+    assert depths[0] > depths[1] > depths[2]
+    assert poisson_depth(np.zeros((10, 3))) == 5  # too few points to judge: the coarsest
+    assert poisson_depth(sheet * 1000) <= 11  # never finer than depth 11, however dense
+
+
+def test_the_manifest_frame_puts_colmaps_points_where_the_model_is(tmp_path: Path) -> None:
+    scan = sphere()
+    manifest = postprocess(scan, tmp_path / "model.glb", up=np.array([0.3, -1.0, 0.2]), height_mm=300, target_triangles=10**6)
+    frame = manifest["frame"]
+    moved = frame["scale"] * scan.vertices @ np.asarray(frame["rotation"]).T + frame["translation"]
+    np.testing.assert_allclose(moved.min(axis=0), manifest["bounds"][0], atol=1e-9)
+    np.testing.assert_allclose(moved.max(axis=0), manifest["bounds"][1], atol=1e-9)
+    assert manifest["bounds"][0][1] == pytest.approx(0, abs=1e-9)  # on the ground

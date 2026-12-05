@@ -1,9 +1,12 @@
 """Turns COLMAP's raw Poisson mesh into a model that is ready for the web.
 
 Steps, in order:
-1. turn it upright: COLMAP keeps the first photo's axes, so "up" is taken from the cameras,
-2. stand it on the ground at the origin (+Y up, base on y = 0, the glTF convention),
-3. crop to the object: a vertical cylinder around the point all cameras looked at (or a given one),
+1. turn it upright: COLMAP keeps the first photo's axes, so "up" is taken from the cameras, or
+   from the floor or table the object stands on when the scan shows one (see `ground_plane`),
+2. cut that floor away and stand the object on the ground at the origin (+Y up, base on y = 0,
+   the glTF convention),
+3. crop to the object: a vertical cylinder around the point all cameras looked at (or a given one);
+   skipped when the AI outlines already kept the surroundings out of the scan,
 4. keep the largest connected piece (drops the floating fragments Poisson leaves around a scan),
 5. scale it to true size when the real height is known (1 unit = 1 m),
 6. with COLMAP's dense workspace and program: simplify by quadric edge collapse and paint a photo
@@ -51,6 +54,31 @@ def ply_vertex_count(path: Path) -> int:
             if words[:1] == [b"end_header"]:
                 break
     return 0
+
+
+def poisson_depth(points: np.ndarray, *, cells_per_noise: float = 12.0, lowest: int = 5, highest: int = 11) -> int:
+    """The Poisson octree depth that matches the cloud's noise, so the surface comes out smooth.
+
+    Poisson meshing fits the surface on a grid over the cloud's bounding cube (10 % larger, as
+    PoissonRecon pads it), halving the cell at each depth. Cells much finer than the scatter of the
+    points around the true surface turn that scatter into lumps: depth 11 over a plush toy's room
+    gave ~1 mm cells and a lumpy, cartoonish toy, where depth 9 (cells 12 times the noise) looked
+    real. The noise is the median distance of points from the plane through their 16 nearest
+    neighbours; cells are also kept at least twice the point spacing, and never finer than depth 11.
+    """
+    from scipy.spatial import cKDTree
+
+    if len(points) < 100:
+        return lowest
+    rng = np.random.default_rng(0)  # the same cloud always gets the same depth
+    sample = points[rng.choice(len(points), min(len(points), 20_000), replace=False)]
+    distances, neighbours = cKDTree(points).query(sample, k=17)
+    local = points[neighbours[:, 1:]] - points[neighbours[:, 1:]].mean(axis=1, keepdims=True)
+    covariance = np.einsum("nki,nkj->nij", local, local) / 16
+    noise = float(np.median(np.sqrt(np.clip(np.linalg.eigvalsh(covariance)[:, 0], 0, None))))
+    cell = max(cells_per_noise * noise, 2 * float(np.median(distances[:, 1])), 1e-12)
+    cube = 1.1 * float(np.ptp(points, axis=0).max())
+    return int(np.clip(round(np.log2(max(cube / cell, 1.0))), lowest, highest))
 
 
 def read_ply(path: Path) -> Mesh:
@@ -143,6 +171,9 @@ def mean_camera_up(rotations: Iterable[np.ndarray]) -> np.ndarray:
 class Cameras:
     rotations: np.ndarray  # (K, 3, 3) world -> camera
     centers: np.ndarray  # (K, 3) camera positions in the world
+    # COLMAP's sparse points: they show the floor even when the object's outlines kept it out of
+    # the dense cloud, and so the mesh.
+    points: np.ndarray | None = None
 
     @property
     def directions(self) -> np.ndarray:
@@ -160,7 +191,8 @@ def cameras_from_sparse(sparse_dir: Path) -> Cameras:
         rotation = np.asarray(pose.rotation.matrix())
         rotations.append(rotation)
         centers.append(-rotation.T @ np.asarray(pose.translation))
-    return Cameras(np.array(rotations), np.array(centers))
+    points = np.array([point.xyz for point in reconstruction.points3D.values()]).reshape(-1, 3)
+    return Cameras(np.array(rotations), np.array(centers), points)
 
 
 def convergence_point(centers: np.ndarray, directions: np.ndarray) -> np.ndarray:
@@ -190,6 +222,40 @@ def rotation_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         return 2 * np.outer(axis, axis) - np.eye(3)
     vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
     return np.eye(3) + vx + vx @ vx / (1 + c)
+
+
+def ground_plane(vertices: np.ndarray, up: np.ndarray, *, share: float = 0.2, tolerance: float = 0.01, max_tilt: float = 35.0) -> tuple[np.ndarray, float, float] | None:
+    """The floor or table the object stands on: (normal pointing up, its height along it, tolerance).
+
+    A plane found by RANSAC that holds at least `share` of the vertices, tilts at most `max_tilt`
+    degrees from `up` and has more of the rest above it than below, so a flat top of the object
+    itself is not taken for the ground. None when the scan shows no such plane. Its normal is a
+    better "up" than the cameras' mean: they look down at the object, which tilts their average.
+    """
+    rng = np.random.default_rng(0)  # the same scan always gives the same model
+    points = vertices[rng.choice(len(vertices), min(len(vertices), 20_000), replace=False)]
+    tol = tolerance * float(np.median(np.linalg.norm(points - np.median(points, axis=0), axis=1)))
+    up = up / np.linalg.norm(up)
+    best, best_count = None, 0
+    for _ in range(300):
+        a, b, c = points[rng.choice(len(points), 3, replace=False)]
+        normal = np.cross(b - a, c - a)
+        length = np.linalg.norm(normal)
+        if length < 1e-12 or abs(normal @ up) < length * np.cos(np.radians(max_tilt)):
+            continue  # three points in a line, or a wall
+        count = np.count_nonzero(np.abs((points - a) @ normal) < tol * length)
+        if count > best_count:
+            best, best_count = (a, normal / length), count
+    if best is None or best_count < share * len(points):
+        return None
+    on = points[np.abs((points - best[0]) @ best[1]) < tol]
+    center = on.mean(axis=0)
+    normal = np.linalg.svd(on - center)[2][-1]  # least-squares fit to the plane's points
+    normal = normal if normal @ up > 0 else -normal
+    height = (points - center) @ normal
+    if normal @ up < np.cos(np.radians(max_tilt)) or np.count_nonzero(height > 3 * tol) <= np.count_nonzero(height < -3 * tol):
+        return None
+    return normal, float(center @ normal), tol
 
 
 def orient_up(mesh: Mesh, up: np.ndarray) -> Mesh:
@@ -475,20 +541,41 @@ def postprocess(
     target_triangles: int = DEFAULT_TARGET_TRIANGLES,
     keep_fragments: bool = False,
     workspace: Path | None = None,
+    outlined: bool = False,
 ) -> dict:
-    """`crop` is (x, z, radius) in the upright, grounded frame; without it, `cameras` suggest one.
+    """`crop` is (x, z, radius) in the upright, grounded frame; without it, `cameras` suggest one,
+    unless the mesh was `outlined`: built from photos whose background the outlines masked.
 
     With `workspace` (COLMAP's dense folder) and COLMAP's program, the model gets a photo texture.
     """
     source_triangles = len(mesh.faces)
+    # Only with cameras, like the crop: without them nothing says which side of a plane is up.
+    ground = ground_plane(mesh.vertices, up) if cameras is not None and up is not None else None
+    if ground is None and up is not None and cameras is not None and cameras.points is not None and len(cameras.points) >= 100:
+        ground = ground_plane(cameras.points, up)  # the outlines left the floor out of the mesh
+    if ground is not None:
+        up = ground[0]
     rotation = np.eye(3) if up is None else rotation_between(up, Y_UP)
     mesh = replace(mesh, vertices=mesh.vertices @ rotation.T)
+    if ground is not None:
+        # Upright, the floor lies at y = its height. Otherwise it stays joined to the object and,
+        # being bigger, is what the largest piece keeps.
+        _, height, tol = ground
+        above = mesh.vertices[:, 1] > height + 2 * tol
+        mesh = compact(replace(mesh, faces=mesh.faces[above[mesh.faces].all(axis=1)]))
     offset = ground_offset(mesh)
     mesh = replace(mesh, vertices=mesh.vertices - offset)
-    if crop is None and cameras is not None and up is not None:
+    # The outlines already kept the room out: a crop could only cut the object (Jake's paws, lying
+    # flat, reached past half the cameras' distance).
+    if crop is None and cameras is not None and up is not None and not outlined:
         crop = auto_crop(cameras, up, offset)
     if crop is not None:
-        mesh = crop_cylinder(mesh, *crop)
+        cropped = crop_cylinder(mesh, *crop)
+        if len(cropped.faces):
+            mesh = cropped
+        else:  # photos all taken from one side put the cameras' target off the object
+            print("The crop held none of the surface, so the model is kept uncropped.", file=sys.stderr)
+            crop = None
     if not keep_fragments:
         mesh = largest_component(mesh)
     kept_triangles = len(mesh.faces)
@@ -511,6 +598,7 @@ def postprocess(
     if texture is None:
         mesh = decimate(mesh, target_triangles)
     # Last, because simplifying moves vertices and could lift the base off the ground.
+    grounded = ground_offset(mesh)  # for the frame in the manifest
     mesh = stand_on_ground(mesh)
     output.parent.mkdir(parents=True, exist_ok=True)
     size = write_glb(output, mesh, name=output.stem, texture=texture, normals=normals)
@@ -522,12 +610,21 @@ def postprocess(
         "source_triangles": int(source_triangles),
         "triangles_removed_by_crop_and_cleanup": int(source_triangles - kept_triangles),
         "crop": None if crop is None else [round(v, 4) for v in crop],
+        "ground_removed": ground is not None,
         # True millimetres only when the height was given; otherwise COLMAP's arbitrary units x 1000.
         "dimensions_mm": [round(float(v) * 1000, 1) for v in extent] if scale else None,
         "true_scale": scale is not None,
         "scale": scale,
         "up": None if up is None else [float(v) for v in up],
         "file_size": size,
+        # model = scale * rotation @ colmap + translation: puts anything from COLMAP's frame (the
+        # Gaussian splats, see splats.py) where the model is.
+        "frame": {
+            "rotation": rotation.tolist(),
+            "scale": factor,
+            "translation": (-(factor * offset + grounded)).tolist(),
+        },
+        "bounds": [mesh.vertices.min(axis=0).tolist(), mesh.vertices.max(axis=0).tolist()],
     }
 
 
@@ -575,6 +672,8 @@ def main(argv: list[str] | None = None) -> None:
         target_triangles=args.target_triangles,
         keep_fragments=args.keep_fragments,
         workspace=args.workspace,
+        # The outlines' fusion masks (photogrammetry.py's outline_dir), kept only when outlining worked.
+        outlined=args.workspace is not None and (args.workspace / "masks").is_dir(),
     )
     kind = "a photo texture" if manifest["textured"] else "vertex colours"
     print(f"Wrote {args.output}: {manifest['triangles']:,} triangles with {kind}, {manifest['file_size'] / 1e6:.1f} MB")

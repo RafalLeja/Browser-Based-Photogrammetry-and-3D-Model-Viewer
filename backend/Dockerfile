@@ -1,7 +1,8 @@
 # API and reconstruction worker. Build from the repository root:
 #   docker build -f backend/Dockerfile -t vitrine-api .
-# The image has no CUDA, so it runs the labelled demo pipeline; reconstruction needs a CUDA
-# base image and the CUDA build of pycolmap (see docs/deployment.md).
+# The image has no CUDA, so it reconstructs on the CPU, with depth from Depth Anything instead
+# of COLMAP's patch match: slower, and a little softer. Its AI models download on first use into
+# the storage volume. For a GPU, and for the photoreal view, see docs/deployment.md.
 FROM python:3.14-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /usr/local/bin/uv
@@ -16,7 +17,7 @@ COPY samples ./samples
 
 RUN useradd --system --create-home vitrine && mkdir -p /data && chown vitrine /data
 USER vitrine
-ENV STORAGE_DIR=/data SAMPLES_DIR=/srv/samples
+ENV STORAGE_DIR=/data SAMPLES_DIR=/srv/samples VITRINE_MODELS_DIR=/data/models
 WORKDIR /srv/backend
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"
