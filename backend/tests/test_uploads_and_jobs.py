@@ -1,7 +1,11 @@
+import os
+import time
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
 from app.models import Job
 from app.worker.runner import Worker, recover_interrupted
 from app.worker.stages import STAGE_KEYS
@@ -69,6 +73,16 @@ def test_zip_entries_cannot_escape_the_upload_folder(curator: TestClient, settin
     assert not (tmp_path / "escape.jpg").exists()
     stored = [p for p in (settings.storage_dir / "uploads").rglob("*") if p.is_file()]
     assert sorted(p.name for p in stored) == ["0001.jpg", "0002.jpg", "0003.jpg"]
+
+
+def test_a_damaged_zip_is_refused_and_nothing_is_kept(curator: TestClient, settings: Settings) -> None:
+    archive = bytearray(zip_bytes({f"p{i}.jpg": JPEG + os.urandom(4096) for i in range(3)}))
+    archive[400:440] = b"\xff" * 40  # a broken download: the first photo's bytes no longer match its checksum
+    files = [("files", ("set.zip", bytes(archive), "application/zip"))]
+    response = curator.post("/api/v1/uploads", data={"title": "Vase"}, files=files)
+    assert response.status_code == 422
+    assert "set.zip" in response.json()["detail"]
+    assert not any((settings.storage_dir / "uploads").iterdir())
 
 
 def test_demo_pipeline_runs_every_stage_and_publishes_a_flagged_object(curator: TestClient, worker: Worker) -> None:
@@ -149,6 +163,23 @@ def test_jobs_interrupted_by_a_restart_become_retryable_failures(curator: TestCl
     assert recover_interrupted(sessions) == 1
     job = curator.get(f"/api/v1/jobs/{body['job']['id']}").json()
     assert job["status"] == "failed" and "Retry" in job["error"]
+
+
+def test_stopping_the_server_stops_the_running_job_and_leaves_it_retryable(curator: TestClient, settings: Settings) -> None:
+    # Before, the job ran on after shutdown, and so did COLMAP: a retry then shared the GPU and
+    # the workspace with it.
+    worker = Worker(curator.app.state.sessionmaker, replace(settings, demo_stage_seconds=60))
+    job_url = f"/api/v1/jobs/{upload(curator)['job']['id']}"
+    worker.start()
+    deadline = time.monotonic() + 10
+    while curator.get(job_url).json()["status"] != "running" and time.monotonic() < deadline:
+        time.sleep(0.05)
+    started = time.monotonic()
+    worker.stop()
+    assert time.monotonic() - started < 5  # it did not wait out the 60-second stage
+    job = curator.get(job_url).json()
+    assert job["status"] == "failed"
+    assert "Retry" in job["error"]
 
 
 def test_job_list_filters_by_state(curator: TestClient, worker: Worker) -> None:

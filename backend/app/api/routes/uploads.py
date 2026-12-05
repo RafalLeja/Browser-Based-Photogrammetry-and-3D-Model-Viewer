@@ -51,6 +51,9 @@ def upload_photos(
     except PhotoError as error:
         writer.discard()
         raise HTTPException(status_code=error.status_code, detail=str(error)) from error
+    except BaseException:
+        writer.discard()  # a half-written upload (a full disk, say) must not stay behind
+        raise
 
     tag_list = [clean_text(t).lower()[:32] for t in tags.split(",") if clean_text(t)][:12]
     obj = CollectionObject(

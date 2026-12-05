@@ -7,6 +7,7 @@ upload folder (zip slip). Sizes are counted while copying, never taken from head
 
 import shutil
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -90,8 +91,15 @@ class PhotoWriter:
                     raise PhotoError(f"“{name}” in the zip is larger than the photo limit.", 413)
                 if entry.compress_size and entry.file_size / entry.compress_size > MAX_ZIP_RATIO:
                     raise PhotoError(f"“{display_name}” looks like a zip bomb and was rejected.", 413)
-                with archive.open(entry) as member:
-                    self.add_stream(member, name, from_zip=True)
+                try:
+                    with archive.open(entry) as member:
+                        self.add_stream(member, name, from_zip=True)
+                except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as error:
+                    # Damaged (a broken download), password-protected, or packed in a way Python cannot read.
+                    raise PhotoError(
+                        f"“{name}” in “{display_name}” cannot be read: the zip is damaged, password-protected "
+                        "or uses an unusual compression. Zip the photos again."
+                    ) from error
 
     def finish(self) -> int:
         if self.count < self.limits.min_photos:

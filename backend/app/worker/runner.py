@@ -38,6 +38,7 @@ MAX_LOG_CHARS = 64_000
 # thousands of lines, and one database write per line would hold up the API's own writes.
 FLUSH_SECONDS = 1.0
 STOP_TIMEOUT_SECONDS = 15
+INTERRUPTED = "The server stopped while this job was running. Retry to run it again."
 
 # PhotogrammetryStep names in pipeline order, and the UI stage that follows each one. The CLI
 # reports a step after finishing it, so the next step's stage is what runs now.
@@ -84,9 +85,12 @@ def resolve_mode(setting: str) -> tuple[str, str]:
 
 
 class JobContext:
-    def __init__(self, sessions: sessionmaker[Session], settings: Settings, job: Job) -> None:
+    def __init__(
+        self, sessions: sessionmaker[Session], settings: Settings, job: Job, stopping: threading.Event | None = None
+    ) -> None:
         self.sessions = sessions
         self.settings = settings
+        self.stopping = stopping
         self.job_id = job.id
         self.object_id = job.object_id
         self.input_dir = Path(job.input_path)
@@ -117,6 +121,9 @@ class JobContext:
             db.commit()
 
     def cancelled(self) -> bool:
+        # A server shutting down stops the job too, or COLMAP would run on after it, unseen.
+        if self.stopping is not None and self.stopping.is_set():
+            return True
         with self.sessions() as db:
             job = db.get(Job, self.job_id)
             return job is None or job.cancel_requested
@@ -376,7 +383,7 @@ class Worker:
         job = self._claim()
         if job is None:
             return False
-        ctx = JobContext(self.sessions, self.settings, job)
+        ctx = JobContext(self.sessions, self.settings, job, self._stop)
         try:
             if self.mode == "demo":
                 run_demo(ctx, self.reason)
@@ -386,7 +393,10 @@ class Worker:
             self._end(job.id, "done")
         except JobCancelled:
             ctx.finish()
-            self._end(job.id, "cancelled")
+            if self._stop.is_set():
+                self._end(job.id, "failed", INTERRUPTED)
+            else:
+                self._end(job.id, "cancelled")
         except Exception as error:  # noqa: BLE001 - any failure must end up on the job, not kill the worker
             logger.exception("Job %s failed", job.id)
             ctx.finish()
@@ -451,7 +461,7 @@ def recover_interrupted(sessions: sessionmaker[Session]) -> int:
         jobs = db.scalars(select(Job).where(Job.status == "running")).all()
         for job in jobs:
             job.status = "failed"
-            job.error = "The server stopped while this job was running. Retry to run it again."
+            job.error = INTERRUPTED
             job.finished_at = utcnow()
             obj = db.get(CollectionObject, job.object_id)
             if obj is not None and obj.model_path is None:

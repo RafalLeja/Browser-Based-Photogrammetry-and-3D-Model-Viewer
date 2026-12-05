@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import SESSION_COOKIE, Curator, Db, SettingsDep, client_ip
 from app.core.security import burn_password_check, hash_password, new_token, token_hash, verify_password
@@ -65,10 +66,12 @@ def list_curators(_: Curator, db: Db) -> list[UserOut]:
 
 @router.post("/curators", response_model=UserOut, status_code=201)
 def add_curator(body: CuratorIn, _: Curator, db: Db) -> UserOut:
-    if db.scalar(select(User.id).where(User.login == body.login)) is not None:
-        raise HTTPException(status_code=409, detail="That login is taken. Choose another one.")
     user = User(login=body.login, display_name=body.display_name, role="curator")
     user.password = Password(password_hash=hash_password(body.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # the login is unique: a check before the insert can race another request
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That login is taken. Choose another one.") from None
     return user_out(user)
