@@ -278,7 +278,12 @@ export function ViewerPage() {
   );
   useEffect(() => {
     if (tourIndex === null || !annotations.data || !viewer) return;
-    const pinId = String(annotations.data[tourIndex].id);
+    const note = annotations.data[tourIndex];
+    if (!note) {
+      setTourIndex(null); // A note was deleted during the tour; reading past the end blanked the page.
+      return;
+    }
+    const pinId = String(note.id);
     setNoteFilter('all');
     setActivePin(pinId);
     viewer.focusPin(pinId);

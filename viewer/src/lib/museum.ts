@@ -2,14 +2,15 @@
 // how to cite an object. Labels live here once, so every page says the same thing.
 import type { Annotation, CollectionObject, LicenseKey, NoteCategory, RecordField, Severity } from '../api';
 
-export const RECORD_FIELDS: { key: RecordField; label: string; multiline?: boolean; hint?: string }[] = [
-  { key: 'accession_number', label: 'Accession number', hint: 'The number in your collection register.' },
-  { key: 'maker', label: 'Maker' },
-  { key: 'date', label: 'Date', hint: 'Free text, such as “c. 1890” or “2nd century BC”.' },
-  { key: 'place', label: 'Place or culture' },
-  { key: 'material', label: 'Material and technique' },
-  { key: 'credit_line', label: 'Credit line' },
-  { key: 'provenance', label: 'Provenance', multiline: true },
+/** `max` is the API's limit for the field (ObjectRecord in backend/app/schemas/object.py). */
+export const RECORD_FIELDS: { key: RecordField; label: string; max: number; multiline?: boolean; hint?: string }[] = [
+  { key: 'accession_number', label: 'Accession number', max: 64, hint: 'The number in your collection register.' },
+  { key: 'maker', label: 'Maker', max: 200 },
+  { key: 'date', label: 'Date', max: 100, hint: 'Free text, such as “c. 1890” or “2nd century BC”.' },
+  { key: 'place', label: 'Place or culture', max: 200 },
+  { key: 'material', label: 'Material and technique', max: 200 },
+  { key: 'credit_line', label: 'Credit line', max: 300 },
+  { key: 'provenance', label: 'Provenance', max: 2000, multiline: true },
 ];
 
 export const LICENSES: Record<LicenseKey, { label: string; url: string | null; open: boolean }> = {

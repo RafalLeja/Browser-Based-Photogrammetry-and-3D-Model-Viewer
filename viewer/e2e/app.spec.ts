@@ -175,6 +175,7 @@ test.describe('on a phone', () => {
     await expect(page.getByRole('link', { name: 'Capture guide' }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Close menu' }).click();
     await page.locator('.card').first().click();
+    await expect(page.locator('.panel-title')).toBeVisible(); // measure the loaded object page, not the one still loading
     const stage = (await page.locator('.stage').boundingBox())!;
     const panel = (await page.locator('.panel').boundingBox())!;
     expect(panel.y).toBeGreaterThanOrEqual(stage.y + stage.height - 1);

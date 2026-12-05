@@ -82,7 +82,7 @@ export function Gallery() {
   const tag = params.get('tag') ?? '';
   const sort = (params.get('sort') as ObjectQuery['sort']) ?? 'newest';
   const status = (params.get('status') as ObjectQuery['status']) ?? 'ready';
-  const page = Number(params.get('page') ?? '1') || 1;
+  const page = Math.max(1, Math.trunc(Number(params.get('page')))) || 1; // a hand-edited ?page=-1 or 1.5 made the API refuse
   const [draft, setDraft] = useState(q);
   const pushed = useRef(q);
 

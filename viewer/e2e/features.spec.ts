@@ -118,6 +118,27 @@ test('a damage note gets a severity, a coloured pin and a place in the condition
   await expect(page.locator('.report-sides img')).toHaveCount(4);
 });
 
+test('deleting a note during the guided tour ends the tour and keeps the page', async ({ page }) => {
+  await signIn(page);
+  const id = await publish(page.request, 'E2E tour');
+  const ids: number[] = [];
+  for (const title of ['First', 'Second']) {
+    const response = await page.request.post(`/api/v1/objects/${id}/annotations`, { data: { position: [0, 0, 0], normal: [0, 1, 0], title } });
+    expect(response.status()).toBe(201);
+    ids.push((await response.json()).id);
+  }
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  await page.getByRole('tab', { name: /Notes/ }).click();
+  await page.getByRole('button', { name: 'Tour' }).click();
+  await expect(page.locator('.list-item[data-active]')).toHaveAttribute('data-id', String(ids[1]), { timeout: 10_000 });
+
+  await page.getByRole('button', { name: 'Delete note 1' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('Note deleted')).toBeVisible();
+  await expect(page.locator('.panel-title')).toHaveText('E2E tour'); // the page did not go blank
+});
+
 test('compare shows two objects side by side', async ({ page, request }) => {
   const helmet = await helmetId(request);
   await page.goto(`/compare?a=${helmet}&b=${helmet}`);

@@ -1,5 +1,5 @@
 // Reconstruction jobs: the list, and one job followed stage by stage while it runs.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, type Job, type JobStatus } from '../api';
 import { Icon } from '../components/icon';
@@ -185,9 +185,12 @@ export function JobsPage() {
   useDocumentTitle('Jobs');
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['value']>('all');
   const jobs = useAsync(() => api.jobs(filter), [filter]);
+  const shown = useRef(filter);
+  shown.current = filter;
   useInterval(
     () => {
-      api.jobs(filter).then(jobs.setData, () => undefined);
+      const asked = filter; // a poll still running when the filter changes must not show the old list
+      api.jobs(asked).then((list) => shown.current === asked && jobs.setData(list), () => undefined);
     },
     jobs.data?.some(active) ? POLL_MS * 2 : null,
   );

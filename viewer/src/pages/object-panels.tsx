@@ -243,9 +243,9 @@ export function EditObjectDialog(props: { object: CollectionObject; open: boolea
               <div key={field.key} className={`field ${field.multiline ? 'field-wide' : ''}`}>
                 <label htmlFor={`record-${field.key}`}>{field.label}</label>
                 {field.multiline ? (
-                  <textarea id={`record-${field.key}`} name={`record-${field.key}`} className="textarea" rows={3} maxLength={2000} defaultValue={object.record[field.key] ?? ''} />
+                  <textarea id={`record-${field.key}`} name={`record-${field.key}`} className="textarea" rows={3} maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
                 ) : (
-                  <input id={`record-${field.key}`} name={`record-${field.key}`} className="input" maxLength={300} defaultValue={object.record[field.key] ?? ''} />
+                  <input id={`record-${field.key}`} name={`record-${field.key}`} className="input" maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
                 )}
                 {field.hint ? <span className="hint">{field.hint}</span> : null}
               </div>
