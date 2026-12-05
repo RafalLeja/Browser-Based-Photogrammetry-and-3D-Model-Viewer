@@ -10,7 +10,7 @@ import pycolmap
 
 from .cameras import camera_groups, read_cameras
 from .cuda import dense_backend
-from .depth import write_depth_maps
+from .depth import complete_depth_maps, write_depth_maps
 from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
@@ -21,7 +21,8 @@ from .vision import write_subject_masks
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
 # 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
 # Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
-# 6: the sharpest of photos from one spot, cropped to the object, and a lighter patch match.
+# 6: the sharpest of photos from one spot, cropped to the object; lighter patch match; holes in
+# its depth filled with AI depth.
 PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
@@ -60,10 +61,11 @@ class PhotogrammetryStep(Enum):
     UNDISTORTION = 7
     VIEW_SELECTION = 8
     PATCH_MATCHING = 9
-    STEREO_FUSION = 10
-    POISSON_MESHING = 11
-    EXPORT_DENSE_MODEL = 12
-    FINISHED = 13
+    DEPTH_COMPLETION = 10
+    STEREO_FUSION = 11
+    POISSON_MESHING = 12
+    EXPORT_DENSE_MODEL = 13
+    FINISHED = 14
 
 
 class PhotogrammetryModel:
@@ -97,6 +99,7 @@ class PhotogrammetryModel:
             PhotogrammetryStep.UNDISTORTION: self.undistort_images,
             PhotogrammetryStep.VIEW_SELECTION: self.select_views,
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
+            PhotogrammetryStep.DEPTH_COMPLETION: self.complete_depth,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
@@ -326,6 +329,17 @@ class PhotogrammetryModel:
         for key, value in PATCH_MATCH.items():
             setattr(options, key, type(getattr(options, key))(value))
         pycolmap.patch_match_stereo(workspace_path=self.dense_dir, options=options)
+
+    def complete_depth(self):
+        """Fills the holes patch match left on the object with AI depth (depth.py)."""
+        if self.backend is None:
+            return  # all the depth already comes from Depth Anything
+        try:
+            filled = complete_depth_maps(self.dense_dir, self.alpha_dir if self.alpha_dir.is_dir() else None)
+        except Exception as error:  # the holes stay, as before
+            print(f"The holes in the depth could not be filled ({error}).")
+            return
+        print(f"Filled {filled:.0%} of the object's pixels that patch match left without depth.")
 
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"
