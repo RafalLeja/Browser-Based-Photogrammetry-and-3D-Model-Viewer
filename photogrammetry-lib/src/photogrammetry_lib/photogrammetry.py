@@ -14,15 +14,15 @@ from .depth import complete_depth_maps, write_depth_maps
 from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
-from .views import choose_views, crop_to_object
+from .views import choose_views, keep_views
 from .vision import write_subject_masks
 
 
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
 # 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
 # Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
-# 6: the sharpest of photos from one spot, cropped to the object; lighter patch match; holes in
-# its depth filled with AI depth.
+# 6: the sharpest of photos from one spot, a lighter patch match, and holes in its depth filled
+# with AI depth.
 PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
@@ -38,12 +38,13 @@ SIFT_OPTIONS = (
     "--SiftExtraction.domain_size_pooling", "1",
 )  # fmt: skip
 
-# Patch match. COLMAP's defaults search as hard as its "extreme" quality preset, at whatever size
-# the photo is. The photos are cropped to the object (views.py), so a larger size goes to the
-# object, and the search follows COLMAP's own speed-ups (its FAQ and "medium" preset). The
-# geometric pass that checks each depth against the other photos stays: it removes the noise.
+# Patch match. COLMAP's defaults search as hard as its "extreme" quality preset; the search here
+# follows COLMAP's own speed-ups (its FAQ and "medium" preset): on 25 photos of a plush toy it
+# measured as much of the toy (44 against 43%) in 37% of the time. The geometric pass that checks
+# each depth against the other photos stays: it removes the noise. 1200 px: seen larger, a plush
+# toy's fur looks different from every side and stops matching (views.py).
 PATCH_MATCH = {
-    "max_image_size": 1600,
+    "max_image_size": 1200,
     "window_step": 2,
     "num_samples": 10,
     "geom_consistency": 1,
@@ -296,18 +297,13 @@ class PhotogrammetryModel:
         print(f"Outlined the object in {masked} photos: the floor and the room stay out of the model.")
 
     def select_views(self):
-        """The photos dense matching uses, outlined and cropped to the object (views.py)."""
+        """The photos dense matching uses (views.py), outlined."""
         names = choose_views(self.dense_dir)
         photos = sum(1 for p in (self.dense_dir / "images").iterdir() if p.is_file())
         if len(names) < photos:
             print(f"Dense matching uses the sharpest {len(names)} of {photos} photos: the others repeat a view.")
+        keep_views(self.dense_dir, names)
         self.outline_subject(names)
-        outlined = self.outline_dir.is_dir()
-        share = crop_to_object(
-            self.dense_dir, self.outline_dir if outlined else None, self.alpha_dir if outlined else None, names
-        )
-        if outlined:
-            print(f"Cropped the photos to the object: {share:.0%} of their pixels are left to match.")
 
     def patch_match(self):
         if self.backend is None:

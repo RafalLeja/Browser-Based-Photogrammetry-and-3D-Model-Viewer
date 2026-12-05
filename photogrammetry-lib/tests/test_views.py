@@ -2,7 +2,6 @@ from pathlib import Path
 
 import numpy as np
 import pycolmap
-import pytest
 
 from photogrammetry_lib import views
 
@@ -45,16 +44,6 @@ def test_photos_all_around_or_from_further_away_are_all_kept() -> None:
     assert keep.all()
 
 
-def test_the_crop_holds_the_outline_and_a_margin() -> None:
-    mask = np.zeros((300, 400), bool)
-    mask[100:150, 200:260] = True
-    margin = round(views.MARGIN * 400)
-    assert views.crop_box(mask) == (200 - margin, 100 - margin, 260 + margin, 150 + margin)
-    mask[:, :5] = True  # an outline touching the edge is not cut off
-    assert views.crop_box(mask)[0] == 0
-    assert views.crop_box(np.zeros((30, 40), bool)) == (0, 0, 40, 30)
-
-
 def two_photos_one_camera(sparse: Path) -> np.ndarray:
     """Two photos sharing a camera that both see one point; returns the point."""
     reconstruction = pycolmap.Reconstruction()
@@ -75,50 +64,29 @@ def two_photos_one_camera(sparse: Path) -> np.ndarray:
     return point
 
 
-def test_cropping_gives_each_photo_its_own_camera_that_still_sees_the_point(tmp_path: Path) -> None:
-    point = two_photos_one_camera(tmp_path / "sparse")
-    before = pycolmap.Reconstruction(str(tmp_path / "sparse"))
-    pixels = {image.name: image.project_point(point) for image in before.images.values()}
+def test_kept_views_stay_in_the_model_and_the_lists(tmp_path: Path) -> None:
+    dense = tmp_path / "dense"
+    point = two_photos_one_camera(dense / "sparse")
+    (dense / "stereo").mkdir()
 
-    views.rewrite_model(tmp_path / "sparse", {"p1.jpg": (150, 100, 350, 250), "p2.jpg": (0, 0, 400, 300)})
+    views.keep_views(dense, ["p2.jpg"])
 
-    after = pycolmap.Reconstruction(str(tmp_path / "sparse"))
-    assert after.num_cameras() == 2  # no longer shared
-    cropped = next(image for image in after.images.values() if image.name == "p1.jpg")
-    assert (cropped.camera.width, cropped.camera.height) == (200, 150)
-    assert np.allclose(cropped.project_point(point), pixels["p1.jpg"] - [150, 100])
-    assert np.allclose(cropped.points2D[0].xy, pixels["p1.jpg"] - [150, 100])
-    assert after.num_points3D() == 1
-    assert sorted(p.name for p in (tmp_path / "sparse").iterdir()) == ["cameras.bin", "frames.bin", "images.bin", "points3D.bin", "rigs.bin"]
-
-
-def test_a_dropped_photo_leaves_the_model_and_the_tracks(tmp_path: Path) -> None:
-    two_photos_one_camera(tmp_path / "sparse")
-    views.rewrite_model(tmp_path / "sparse", {"p2.jpg": (0, 0, 400, 300)})
-    after = pycolmap.Reconstruction(str(tmp_path / "sparse"))
+    after = pycolmap.Reconstruction(str(dense / "sparse"))
     assert [image.name for image in after.images.values()] == ["p2.jpg"]
     assert [len(p.track.elements) for p in after.points3D.values()] == [1]
+    kept = next(iter(after.images.values()))
+    assert np.allclose(kept.project_point(point), kept.points2D[0].xy)  # pose and camera unchanged
+    assert (dense / "stereo" / "patch-match.cfg").read_text() == f"p2.jpg\n__auto__, {views.SOURCES}\n"
+    assert (dense / "stereo" / "fusion.cfg").read_text() == "p2.jpg\n"
 
 
-def test_photos_outlines_and_settings_are_cropped_together(tmp_path: Path) -> None:
+def test_photos_sharing_a_camera_can_all_be_kept(tmp_path: Path) -> None:
     dense = tmp_path / "dense"
     two_photos_one_camera(dense / "sparse")
-    for folder in ("images", "masks", "alpha", "stereo"):
-        (dense / folder).mkdir()
-    mask = np.zeros((300, 400), np.uint8)
-    mask[100:150, 200:260] = 255
-    for name in ("p1.jpg", "p2.jpg"):
-        pycolmap.Bitmap.from_array(np.full((300, 400, 3), 128, np.uint8)).write(str(dense / "images" / name))
-        for folder in ("masks", "alpha"):
-            pycolmap.Bitmap.from_array(mask).write(str(dense / folder / f"{name}.png"))
+    (dense / "stereo").mkdir()
 
-    share = views.crop_to_object(dense, dense / "masks", dense / "alpha", ["p1.jpg"])
+    views.keep_views(dense, ["p1.jpg", "p2.jpg"])
 
-    width, height = 60 + 2 * round(views.MARGIN * 400), 50 + 2 * round(views.MARGIN * 400)
-    assert share == pytest.approx(width * height / (400 * 300))
-    assert [p.name for p in (dense / "images").iterdir()] == ["p1.jpg"]
-    for file in (dense / "images" / "p1.jpg", dense / "masks" / "p1.jpg.png", dense / "alpha" / "p1.jpg.png"):
-        assert pycolmap.Bitmap.read(str(file), as_rgb=False).to_array().shape[:2] == (height, width)
-    assert (dense / "stereo" / "patch-match.cfg").read_text() == f"p1.jpg\n__auto__, {views.SOURCES}\n"
-    assert (dense / "stereo" / "fusion.cfg").read_text() == "p1.jpg\n"
-    assert not list(dense.glob("*.cropped"))
+    after = pycolmap.Reconstruction(str(dense / "sparse"))
+    assert sorted(image.name for image in after.images.values()) == ["p1.jpg", "p2.jpg"]
+    assert after.num_cameras() == 1
