@@ -3,12 +3,15 @@
 Turns a folder of photos into a web-ready 3D model.
 
 1. **Reconstruction** (`photogrammetry.py`, `cli.py`): COLMAP through pycolmap: feature
-   extraction, exhaustive matching, incremental mapping, undistortion, PatchMatch stereo,
-   stereo fusion and Poisson meshing. Runs on any computer: PatchMatch needs CUDA (pycolmap's
-   own, or COLMAP's program, see `cuda.py`); without it, `depth.py` estimates depth in each photo
-   with Depth Anything V2 and fits it to the sparse points, and fusion and meshing follow as
-   usual. `vision.py` outlines the object in every photo (BiRefNet), so fusion leaves out the
-   floor and the room, and the Poisson depth follows the noise of the fused points
+   extraction (at up to 2400 px), exhaustive matching, incremental mapping, undistortion,
+   PatchMatch stereo, stereo fusion and Poisson meshing. Before PatchMatch, `views.py` keeps the
+   sharpest of the photos taken from about the same spot, and `vision.py` outlines the object
+   in them (BiRefNet), so fusion leaves out the floor and the room. PatchMatch needs CUDA
+   (pycolmap's own, or COLMAP's program, see `cuda.py`) and runs lighter than COLMAP's defaults
+   (window step 2, 10 samples, at 1200 px). `depth.py` then fills the small gaps it leaves
+   beside measured depth with Depth Anything 3, fitted to the measured depth around them, and
+   logs how much of the object was measured and how much estimated. Without CUDA, `depth.py` estimates all the depth with Depth Anything 3 and fits
+   it to the sparse points, and fusion and meshing follow as usual. The Poisson depth follows the noise of the fused points
    (`postprocess.poisson_depth`). Progress and stage times are saved in `status.json`, so an
    interrupted run resumes.
 2. **Post-processing** (`postprocess.py`): turns the raw Poisson mesh upright using the camera
@@ -21,12 +24,13 @@ Turns a folder of photos into a web-ready 3D model.
    otherwise, or if that fails, it keeps vertex colours. The manifest's `frame` maps COLMAP's
    coordinates to the model's.
 3. **Photoreal view** (`splats.py`, optional): Gaussian splats trained by Brush (`BRUSH_BIN`) on
-   any GPU from the outlined photos, moved into the model's frame, cropped and compressed to SPZ
+   any GPU from the outlined photos, starting from the fused cloud (5000 steps), moved into the model's frame, cropped and compressed to SPZ
    by splat-transform (from `viewer/node_modules`).
 
-The AI models (BiRefNet lite, MIT; Depth Anything V2 Small, Apache-2.0; ONNX, 320 MB together)
-download on first use to `~/.bbpa3mv/models` (`VITRINE_MODELS_DIR`) and are checked by SHA-256.
-They run with ONNX Runtime, on the CPU unless a GPU build of it is installed.
+The AI models (BiRefNet lite, MIT; Depth Anything 3 Mono Large with int8 weights, Apache-2.0;
+ONNX, 655 MB together) download on first use to `~/.bbpa3mv/models` (`VITRINE_MODELS_DIR`) and
+are checked by SHA-256. They run with ONNX Runtime: on Windows its DirectML build uses any
+DirectX 12 GPU, and an outline that does not fit in the GPU's memory falls back to the CPU.
 
 ## Use
 
