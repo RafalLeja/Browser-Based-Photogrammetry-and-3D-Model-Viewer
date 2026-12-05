@@ -9,7 +9,9 @@ flowchart TB
     pages["React pages<br/>(viewer/src/pages)"]
     stage["ModelStage component"]
     viewer["Viewer library<br/>createViewer() → Viewer"]
+    splat["SplatStage component<br/>(Spark, loaded on demand)"]
     pages --> stage --> viewer
+    pages --> splat
   end
   subgraph Server["API process (FastAPI)"]
     routes["Routes /api/v1/*"]
@@ -19,12 +21,14 @@ flowchart TB
   db[("Database<br/>SQLite or Postgres")]
   storage[("Storage dir<br/>uploads/ models/ thumbnails/")]
   samples[("samples/<br/>showcase files")]
-  cli["photogrammetry-lib/cli.py<br/>(child process, pycolmap + CUDA)"]
+  cli["photogrammetry-lib/cli.py<br/>(child process, pycolmap: CUDA or CPU)"]
   post["photogrammetry_lib.postprocess<br/>(child process)"]
   opt["viewer/scripts/optimize-glb.mjs<br/>(Node, meshopt)"]
+  splats["photogrammetry_lib.splats<br/>(child process: Brush, splat-transform)"]
 
   pages -- "fetch /api/v1 (cookie)" --> routes
   viewer -- "GET model file" --> routes
+  splat -- "GET splats (SPZ)" --> routes
   routes --> db
   routes --> storage
   routes --> samples
@@ -32,6 +36,7 @@ flowchart TB
   worker --> cli --> storage
   worker --> post --> storage
   worker --> opt --> storage
+  worker --> splats --> storage
 ```
 
 ## Request and job flow
@@ -55,6 +60,8 @@ sequenceDiagram
   W->>P: postprocess raw.ply model.glb --sparse … --height-mm …
   P-->>W: manifest JSON (triangles, size, dimensions)
   W->>W: optimize-glb (meshopt), publish object
+  W->>P: splats dense/ manifest.json splats.spz (optional)
+  P-->>W: {splats, file_size}: publish the photoreal view
   loop every 1.5 s while active
     App->>API: GET /jobs/{id}
   end
@@ -63,10 +70,28 @@ sequenceDiagram
   App->>API: GET /objects/{id}/model (ETag, 304 when unchanged)
 ```
 
-Without a CUDA build of COLMAP the worker runs `run_demo` instead of `run_colmap`: the same stages
-with short pauses, then the sample scan is published with `is_demo = true`, which the UI labels
-everywhere. `photogrammetry_lib.cuda` decides: pycolmap's own CUDA (Linux wheels), or else the
-`colmap` program of COLMAP's CUDA release (`COLMAP_BIN`), which then runs only the dense step.
+`photogrammetry_lib.cuda` decides where depth comes from: pycolmap's own CUDA (Linux wheels), or
+else the `colmap` program of COLMAP's CUDA release (`COLMAP_BIN`), which then runs the GPU steps.
+Without either, `photogrammetry_lib.depth` takes the place of patch match: Depth Anything V2
+estimates relative depth in each undistorted photo, a robust fit to the sparse points seen in
+that photo turns it into metric depth, and the maps are written in COLMAP's own format, so the
+same stereo fusion and Poisson meshing follow. Only where pycolmap cannot load at all does the
+worker run `run_demo` instead of `run_colmap`: the same stages with short pauses, then the sample
+scan is published with `is_demo = true`, which the UI labels everywhere.
+
+Before fusion, `photogrammetry_lib.vision` outlines the object in every photo with BiRefNet (on a
+GPU machine while patch match runs). Fusion skips the masked pixels, so the floor and the room
+stay out of the cloud; post-processing then finds the floor in COLMAP's sparse points instead,
+to stand the model upright. Poisson meshing then picks its octree depth from the cloud's noise: cells
+about twelve times the scatter of the points around their local plane. Finer cells turn that
+scatter into lumps; coarser ones lose detail.
+
+After the mesh is published, `photogrammetry_lib.splats` trains Gaussian splats with Brush on the
+same cameras, from the photos cut out by the outlines (transparency teaches the splats where the
+object ends). splat-transform moves them into the model's frame, using the `frame` that
+`postprocess` writes to the manifest (`model = scale · R · colmap + translation`), crops them to
+the model's box and compresses them to SPZ. The web app shows a **Photoreal** button when an object
+has them; Spark draws them in a second canvas over the mesh viewer, starting from its camera.
 
 Photos taken from one spot while the object is turned (by hand or on a turntable) show the same
 background every time, which would pin every camera to the same place. Before feature extraction,
@@ -94,6 +119,7 @@ erDiagram
     string status "processing | ready | failed"
     string model_path "storage-relative or samples:"
     string model_format "gltf | ply"
+    string splat_path "Gaussian splats (SPZ), optional"
     json up "only for raw COLMAP output"
     json dimensions_mm
     int triangles

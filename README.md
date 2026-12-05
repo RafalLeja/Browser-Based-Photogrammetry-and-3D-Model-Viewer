@@ -77,7 +77,7 @@ that runs in any modern browser**.
 
 **Viewer** · WebGPU with automatic WebGL 2 fallback · GLB/glTF and PLY · Draco, meshopt and KTX2
 decoding · ruler with undo · categorised annotation pins with occlusion dimming · camera flights
-and guided tour · section plane · colour, clay, wireframe and normals render modes · labelled
+and guided tour · photoreal view (Gaussian splats, drawn by Spark) · section plane · colour, clay, wireframe and normals render modes · labelled
 overall dimensions · studio, outdoor, room and raking light with exposure and a movable key light
 · subject-cropped covers and screenshots · STL and OBJ export · shareable views and iframe embeds
 that share scrolling with the host page · linked cameras for comparison · render on demand ·
@@ -102,23 +102,30 @@ statistics · shared views · thumbnails · ETag caching · rate limits · secur
 schema upgrades on start · SQLite for development, Postgres in production.
 
 **Pipeline** · COLMAP feature extraction, matching, sparse and dense reconstruction and Poisson
-meshing (pycolmap, CUDA) · on Windows, the GPU steps run through COLMAP's own CUDA program
-(`COLMAP_BIN`) · photos from a still camera with the object turned (turntable style) work too: the
+meshing (pycolmap) · runs on any computer: with an NVIDIA GPU, COLMAP's patch match measures depth
+(on Windows through COLMAP's own CUDA program, `COLMAP_BIN`); without one, Depth Anything V2
+estimates it from each photo on the CPU and COLMAP fuses it · AI outlines (BiRefNet) keep the floor
+and the room out of the model · a Poisson depth matched to the noise of the points, so surfaces
+come out smooth instead of lumpy · a photoreal view: Gaussian splats trained by Brush on any GPU
+(NVIDIA, AMD, Intel, Apple) · photos from a still camera with the object turned (turntable style) work too: the
 unchanging background is masked out and matches that do not move are dropped · clear failure
 messages that say what to change in the capture · post-processing that turns the scan upright from
-the camera poses, crops it around the cameras' target, removes floating fragments, scales it from a
+the camera poses, crops it around the cameras' target (unless the AI outlines already left the room
+out, so outstretched parts are never cut), removes floating fragments, scales it from a
 known height, decimates it and writes a GLB · meshopt compression · workspaces removed after a
 successful run.
 
 ## Quick start
 
 **Requirements:** [uv](https://docs.astral.sh/uv/) (installs Python 3.14 for you), Node.js 22.18+
-and Git LFS. Reconstruction needs an NVIDIA GPU with CUDA; without one the API runs a clearly
-labelled **demo pipeline** that walks through every stage and publishes a sample scan, so the
-whole product can be tried on any laptop. On Linux, install pycolmap's CUDA build
-(`pycolmap-cuda12`) in place of `pycolmap`. On Windows, unzip COLMAP's `colmap-x64-windows-cuda.zip`
-release (4.0.4 for GTX 10 series cards) and set `COLMAP_BIN` in `backend/.env` to its
-`bin/colmap.exe` (see [deployment](docs/deployment.md#reconstruction-on-a-gpu)).
+and Git LFS. Reconstruction runs on any computer; the first one downloads two AI models (320 MB).
+Without an NVIDIA GPU, depth comes from Depth Anything on the CPU: slower, and a little softer.
+With one, COLMAP measures it: on Linux, install pycolmap's CUDA build (`pycolmap-cuda12`) in place
+of `pycolmap`; on Windows, unzip COLMAP's `colmap-x64-windows-cuda.zip` release (4.0.4 for GTX 10
+series cards) and set `COLMAP_BIN` in `backend/.env` to its `bin/colmap.exe`. For the photoreal
+view, unzip [Brush](https://github.com/ArthurBrussee/brush/releases) and set `BRUSH_BIN` (see
+[deployment](docs/deployment.md#reconstruction)). Where pycolmap cannot load at all, the API runs a
+clearly labelled **demo pipeline** that walks through every stage and publishes a sample scan.
 
 ```bash
 git lfs install && git clone https://github.com/RafalLeja/Browser-Based-Photogrammetry-and-3D-Model-Viewer.git
@@ -145,15 +152,17 @@ The collection starts with three showcase objects from `samples/`.
 flowchart LR
   subgraph Browser
     UI[React web app] --> V[Viewer<br/>Three.js WebGPU / WebGL 2]
+    UI --> SP[Photoreal view<br/>Spark, WebGL 2]
   end
   UI -- "/api/v1 (JSON, cookie session)" --> API[FastAPI]
   V -- "GLB / PLY (ETag)" --> API
   API --> DB[(SQLite / Postgres)]
   API --> FS[(Storage:<br/>photos, models, covers)]
   API -. queue .-> W[Worker thread]
-  W -- child process --> CLI[photogrammetry CLI<br/>pycolmap + CUDA]
+  W -- child process --> CLI[photogrammetry CLI<br/>pycolmap: CUDA or CPU]
   W -- child process --> PP[postprocess<br/>crop, upright, scale, decimate]
   W --> OPT[optimize-glb<br/>meshopt]
+  W -- child process --> GS[splats<br/>Brush, splat-transform]
   W --> FS
 ```
 
@@ -171,9 +180,9 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 | Suite | Command | What it covers |
 |---|---|---|
-| API | `cd backend && uv run pytest` | 43 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, cross-site protection |
-| Pipeline | `cd photogrammetry-lib && uv run pytest` | 45 tests: storage hashing, still-camera background masks and match filtering, finding COLMAP's CUDA build, PLY headers, orientation from cameras, crop, fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
-| Viewer and web app | `cd viewer && npm test` | 62 unit tests: loading, framing, ruler maths, sections, dimensions, subject crops, linked cameras, model statistics, photo quality, citations, report order, light restore, formatting, job states |
+| API | `cd backend && uv run pytest` | 48 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, the optional photoreal view, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, cross-site protection |
+| Pipeline | `cd photogrammetry-lib && uv run pytest` | 74 tests: storage hashing, still-camera background masks and match filtering, SIFT and matching options for photos taken far apart, finding COLMAP's CUDA build, AI outlines and model downloads, depth alignment, normals and COLMAP map files, the noise-matched Poisson depth, the floor from sparse points, splat frames, PLY headers, orientation from cameras, crop (and none after the outlines), fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
+| Viewer and web app | `cd viewer && npm test` | 64 unit tests: loading, framing, ruler maths, sections, dimensions, subject crops, linked cameras, model statistics, photo quality, citations, report order, light restore, formatting, job states |
 | End to end | `cd viewer && npm run e2e` | 23 browser tests against the real API and web app: browse, measure, share, sign-in rules, upload → job → annotate → edit → delete, inspect, raking light, museum record and citation, condition report, compare, kiosk, dashboard, command palette, photo check, scrolling over the 3D hero, phone layouts |
 | Types and build | `cd viewer && npm run check` | TypeScript for app, tests and e2e, then a production build |
 
@@ -188,8 +197,9 @@ CURATOR_PASSWORD='choose-a-strong-one' docker compose up --build     # http://lo
 ```
 
 Three containers: Postgres, the API with its worker, and nginx serving the web app and proxying
-`/api`. The API image has no CUDA, so it runs the demo pipeline; see
-[docs/deployment.md](docs/deployment.md) for GPU reconstruction, HTTPS and backups.
+`/api`. The API image has no CUDA, so it reconstructs on the CPU, with depth from Depth
+Anything; see [docs/deployment.md](docs/deployment.md) for GPU reconstruction, the photoreal view,
+HTTPS and backups.
 
 ## Documentation
 

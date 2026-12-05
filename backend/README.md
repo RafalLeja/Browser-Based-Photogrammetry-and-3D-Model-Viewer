@@ -23,12 +23,14 @@ uv run uvicorn app.main:app --reload --reload-dir app
 
 | `PIPELINE` | Behaviour |
 |---|---|
-| `auto` (default) | COLMAP when pycolmap loads and sees a CUDA GPU, otherwise the demo pipeline |
-| `colmap` | Always COLMAP; without a GPU, jobs fail with a clear error |
+| `auto` (default) | COLMAP wherever pycolmap loads: depth from a CUDA GPU, or from Depth Anything on the CPU; otherwise the demo pipeline |
+| `colmap` | Always COLMAP; where pycolmap cannot load, jobs fail with a clear error |
 | `demo` | Simulated stages, then the sample scan is published, flagged `is_demo` |
 
 The real pipeline runs `photogrammetry-lib/cli.py` and `photogrammetry_lib.postprocess` as child
-processes, then `viewer/scripts/optimize-glb.mjs` when Node.js is available.
+processes, then `viewer/scripts/optimize-glb.mjs` when Node.js is available. With `BRUSH_BIN` set,
+it then trains the photoreal view (`photogrammetry_lib.splats`) while the model is already on
+view.
 
 ## Layout
 
