@@ -5,9 +5,6 @@ from pathlib import Path
 from .photogrammetry import PhotogrammetryModel, PhotogrammetryStep
 
 
-PIPELINE_STEPS = 4
-
-
 @dataclass
 class PhotogrammetryProgress:
     """Represents the progress of the photogrammetry process.
