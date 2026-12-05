@@ -6,7 +6,7 @@ Steps, in order:
 2. cut that floor away and stand the object on the ground at the origin (+Y up, base on y = 0,
    the glTF convention),
 3. crop to the object: a vertical cylinder around the point all cameras looked at (or a given one);
-   skipped when the AI outlines already kept the surroundings out of the scan,
+   skipped when the object outlines already kept the surroundings out of the scan,
 4. keep the largest connected piece (drops the floating fragments Poisson leaves around a scan),
 5. scale it to true size when the real height is known (1 unit = 1 m),
 6. with COLMAP's dense workspace and program: simplify by quadric edge collapse and paint a photo

@@ -1,7 +1,7 @@
 # API and reconstruction worker. Build from the repository root:
 #   docker build -f backend/Dockerfile -t vitrine-api .
 # The image has no CUDA, so it reconstructs on the CPU, with depth from Depth Anything instead
-# of COLMAP's patch match: slower, and a little softer. Its AI models download on first use into
+# of COLMAP's patch match: slower, and a little softer. Its outline and depth models download on first use into
 # the storage volume. For a GPU, and for the photoreal view, see docs/deployment.md.
 FROM python:3.14-slim
 

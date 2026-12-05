@@ -88,7 +88,7 @@ most used capture tools handle both.
 | Source | What it shows | What we built |
 |---|---|---|
 | **Apple Object Capture** | Object masking is on by default; turntables should contrast with the object; reflective, transparent and very thin objects are best avoided. | Automatic masks for still-camera captures, and subject advice in the capture guide. |
-| **Epic RealityScan** | AI masking, so only the object is matched; smooth or shiny surfaces give too few unique points, and a matte scanning spray is the usual fix. | A failure message that names the fixes, and the spray tip in the guide. |
+| **Epic RealityScan** | Automatic masking, so only the object is matched; smooth or shiny surfaces give too few unique points, and a matte scanning spray is the usual fix. | A failure message that names the fixes, and the spray tip in the guide. |
 | **Meshroom** (AliceVision) turntable tutorial | With a fixed camera, the background reconstructs well and the object comes out partial or blurred unless it is masked. | Still-camera detection, masks, and removal of matches that do not move. |
 | **Agisoft Metashape** masking script (rembg) | Automatic per-photo masks for turntable sets, from a segmentation model. | Masks without a model: with a still camera, whatever never changes is background. |
 | **COLMAP 4** (ALIKED, LightGlue) and SfM benchmarks | Learned features and matchers help with wide baselines; SIFT with LightGlue is often as strong as learned extractors. | Measured on the sunglasses: ALIKED found 110–260 points per photo against SIFT's 550–2,000, and LightGlue ran out of memory on 8,000-point photos on the CPU. SIFT stays; learned matching on the GPU is on the roadmap. |
