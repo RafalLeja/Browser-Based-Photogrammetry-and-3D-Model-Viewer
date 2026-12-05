@@ -49,6 +49,7 @@ COLMAP_STEPS: tuple[tuple[str, str], ...] = (
     ("SPARSE_RECONSTRUCTION", "sparse"),
     ("EXPORT_SPARSE_MODEL", "dense"),
     ("UNDISTORTION", "dense"),
+    ("VIEW_SELECTION", "dense"),
     ("PATCH_MATCHING", "dense"),
     ("STEREO_FUSION", "mesh"),
     ("POISSON_MESHING", "optimize"),

@@ -1,7 +1,6 @@
 import json
 import shutil
 import subprocess
-import threading
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -15,13 +14,15 @@ from .depth import write_depth_maps
 from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
+from .views import choose_views, crop_to_object
 from .vision import write_subject_masks
 
 
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
 # 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
 # Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
-PIPELINE_VERSION = 5
+# 6: the sharpest of photos from one spot, cropped to the object, and a lighter patch match.
+PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
 # matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
@@ -36,6 +37,18 @@ SIFT_OPTIONS = (
     "--SiftExtraction.domain_size_pooling", "1",
 )  # fmt: skip
 
+# Patch match. COLMAP's defaults search as hard as its "extreme" quality preset, at whatever size
+# the photo is. The photos are cropped to the object (views.py), so a larger size goes to the
+# object, and the search follows COLMAP's own speed-ups (its FAQ and "medium" preset). The
+# geometric pass that checks each depth against the other photos stays: it removes the noise.
+PATCH_MATCH = {
+    "max_image_size": 1600,
+    "window_step": 2,
+    "num_samples": 10,
+    "geom_consistency": 1,
+    "gpu_index": "0",
+}
+
 
 class PhotogrammetryStep(Enum):
     INIT = 1
@@ -45,11 +58,12 @@ class PhotogrammetryStep(Enum):
     SPARSE_RECONSTRUCTION = 5
     EXPORT_SPARSE_MODEL = 6
     UNDISTORTION = 7
-    PATCH_MATCHING = 8
-    STEREO_FUSION = 9
-    POISSON_MESHING = 10
-    EXPORT_DENSE_MODEL = 11
-    FINISHED = 12
+    VIEW_SELECTION = 8
+    PATCH_MATCHING = 9
+    STEREO_FUSION = 10
+    POISSON_MESHING = 11
+    EXPORT_DENSE_MODEL = 12
+    FINISHED = 13
 
 
 class PhotogrammetryModel:
@@ -81,6 +95,7 @@ class PhotogrammetryModel:
             PhotogrammetryStep.SPARSE_RECONSTRUCTION: self.sparse_reconstruction,
             PhotogrammetryStep.EXPORT_SPARSE_MODEL: self.export_sparse_model,
             PhotogrammetryStep.UNDISTORTION: self.undistort_images,
+            PhotogrammetryStep.VIEW_SELECTION: self.select_views,
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
@@ -266,10 +281,10 @@ class PhotogrammetryModel:
             image_path=self.image_dir,
         )
 
-    def outline_subject(self) -> None:
-        """Masks the background in every undistorted photo, when the AI model can run (vision.py)."""
+    def outline_subject(self, names: list[str]) -> None:
+        """Masks the background in the undistorted photos, when the AI model can run (vision.py)."""
         try:
-            masked = write_subject_masks(self.dense_dir / "images", self.outline_dir, self.alpha_dir)
+            masked = write_subject_masks(self.dense_dir / "images", self.outline_dir, self.alpha_dir, names)
         except Exception as error:  # the outlines make a cleaner model; it works without them
             for folder in (self.outline_dir, self.alpha_dir):
                 shutil.rmtree(folder, ignore_errors=True)  # partial outlines would hide parts of the object
@@ -277,9 +292,22 @@ class PhotogrammetryModel:
             return
         print(f"Outlined the object in {masked} photos: the floor and the room stay out of the model.")
 
+    def select_views(self):
+        """The photos dense matching uses, outlined and cropped to the object (views.py)."""
+        names = choose_views(self.dense_dir)
+        photos = sum(1 for p in (self.dense_dir / "images").iterdir() if p.is_file())
+        if len(names) < photos:
+            print(f"Dense matching uses the sharpest {len(names)} of {photos} photos: the others repeat a view.")
+        self.outline_subject(names)
+        outlined = self.outline_dir.is_dir()
+        share = crop_to_object(
+            self.dense_dir, self.outline_dir if outlined else None, self.alpha_dir if outlined else None, names
+        )
+        if outlined:
+            print(f"Cropped the photos to the object: {share:.0%} of their pixels are left to match.")
+
     def patch_match(self):
         if self.backend is None:
-            self.outline_subject()
             made = write_depth_maps(self.dense_dir, self.alpha_dir if self.alpha_dir.is_dir() else None)
             if made < 2:
                 raise RuntimeError(
@@ -289,34 +317,15 @@ class PhotogrammetryModel:
             print(f"No CUDA GPU, so depth comes from Depth Anything: {made} photos have depth maps.")
             return
 
-        # The GPU matches while the CPU outlines the object: the outlines cost no extra time.
         if self.program:
-            options = [
-                "--workspace_path", str(self.dense_dir),
-                "--PatchMatchStereo.max_image_size", "1200",
-                "--PatchMatchStereo.geom_consistency", "1",
-                "--PatchMatchStereo.gpu_index", "0",
-            ]  # fmt: skip
-            process = subprocess.Popen([self.program, "patch_match_stereo", *options])
-            try:
-                self.outline_subject()
-            finally:
-                self.wait_program("patch_match_stereo", process)
+            options = [f"--PatchMatchStereo.{key}={value}" for key, value in PATCH_MATCH.items()]
+            self.run_program("patch_match_stereo", "--workspace_path", str(self.dense_dir), *options)
             return
 
-        outlining = threading.Thread(target=self.outline_subject)
-        outlining.start()
         options = pycolmap.PatchMatchOptions()
-
-        options.max_image_size = 1200
-        options.geom_consistency = True
-        options.gpu_index = "0"
-
-        pycolmap.patch_match_stereo(
-            workspace_path=self.dense_dir,
-            options=options,
-        )
-        outlining.join()
+        for key, value in PATCH_MATCH.items():
+            setattr(options, key, type(getattr(options, key))(value))
+        pycolmap.patch_match_stereo(workspace_path=self.dense_dir, options=options)
 
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"
