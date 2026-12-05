@@ -94,14 +94,19 @@ def test_outlining_moves_to_the_cpu_when_the_gpu_runs_out_of_memory(tmp_path: Pa
 
 def test_relative_depth_comes_back_in_the_photos_proportions() -> None:
     class FakeDepth:
-        def run(self, _outputs, feeds):
-            _, _, height, width = feeds["pixel_values"].shape
-            assert height % 14 == width % 14 == 0
-            assert min(height, width) == vision.DEPTH_SIDE
-            return [np.ones((1, height, width), np.float32)]
+        """Depth 2 where the photo is, 100 on the border around it."""
 
-    depth = vision.relative_depth(FakeDepth(), np.zeros((1080, 1920, 3), np.uint8))
-    assert depth.shape == (518, 921)  # 1920 x 1080 scaled by 518 / 1080
+        def run(self, _outputs, feeds):
+            image = feeds["image"]
+            assert image.shape == (1, 3, vision.DEPTH_SIZE[1], vision.DEPTH_SIZE[0])
+            return [np.where(np.abs(image[:, 0]) > 0, 2.0, 100.0).astype(np.float32)]
+
+    landscape = vision.relative_depth(FakeDepth(), np.full((1080, 1920, 3), 255, np.uint8))
+    assert landscape.shape == (284, 504)  # 1920 x 1080 fitted into 504 x 378
+    assert np.allclose(landscape, 0.5)  # inverse depth, and no border
+    portrait = vision.relative_depth(FakeDepth(), np.full((1920, 1080, 3), 255, np.uint8))
+    assert portrait.shape == (504, 284)  # turned on its side for the network, and back
+    assert np.allclose(portrait, 0.5)
 
 
 def test_a_model_is_downloaded_once_and_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
