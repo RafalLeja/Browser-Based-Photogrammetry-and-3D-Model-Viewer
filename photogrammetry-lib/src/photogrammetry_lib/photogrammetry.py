@@ -191,18 +191,25 @@ class PhotogrammetryModel:
 
     def simplify_mesh(self):
         options = pycolmap.MeshSimplificationOptions()
-        options.target_face_ratio = 0.25
+        options.target_face_ratio = 0.08
 
         pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path, options=options)
 
     def texture_mesh(self):
         # No bindings for pycolmap texture mapping, so we use the CLI for now
-        subprocess.run([
-            "colmap", "mesh_texturer",
-            "--input_path", str(self.simplified_mesh_path),
-            "--output_path", str(self.textured_dir),
-            "--workspace_path", str(self.dense_dir),
-        ], check=True)
+        subprocess.run(
+            [
+                "colmap",
+                "mesh_texturer",
+                "--input_path",
+                str(self.simplified_mesh_path),
+                "--output_path",
+                str(self.textured_dir),
+                "--workspace_path",
+                str(self.dense_dir),
+            ],
+            check=True,
+        )
 
     def bake_texture(self):
         bake_texture(self.textured_dir)
