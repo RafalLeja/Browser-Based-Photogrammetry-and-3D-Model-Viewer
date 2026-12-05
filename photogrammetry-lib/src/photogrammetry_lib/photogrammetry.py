@@ -1,13 +1,15 @@
 import json
+import shutil
+import subprocess
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
 from pathlib import Path
 
 import pycolmap
-import trimesh
 
 from .storage import get_output_directory
+from .texture_baking import bake_texture
 
 
 class PhotogrammetryStep(Enum):
@@ -21,9 +23,11 @@ class PhotogrammetryStep(Enum):
     PATCH_MATCHING = 8
     STEREO_FUSION = 9
     POISSON_MESHING = 10
-    CONVERT_TO_GLB = 11
-    EXPORT_DENSE_MODEL = 12
-    FINISHED = 13
+    SIMPLIFY_MESH = 11
+    TEXTURE_MESH = 12
+    BAKE_TEXTURE = 13
+    EXPORT_DENSE_MODEL = 14
+    FINISHED = 15
 
 
 class PhotogrammetryModel:
@@ -42,7 +46,10 @@ class PhotogrammetryModel:
         self.output_file = output_file
         self.sparse_dir = self.output_dir / "sparse"
         self.dense_dir = self.output_dir / "dense"
-        self.meshed_glb_path: Path = self.dense_dir / "meshed-poisson.glb"
+        self.textured_dir = self.dense_dir / "textured"
+        self.meshed_glb_path = self.textured_dir / "mesh.glb"
+        self.simplified_mesh_path = self.dense_dir / "meshed-poisson-simplified.ply"
+        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
         self.times = {}
 
         self.steps = {
@@ -55,7 +62,9 @@ class PhotogrammetryModel:
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
-            PhotogrammetryStep.CONVERT_TO_GLB: self.convert_to_glb,
+            PhotogrammetryStep.SIMPLIFY_MESH: self.simplify_mesh,
+            PhotogrammetryStep.TEXTURE_MESH: self.texture_mesh,
+            PhotogrammetryStep.BAKE_TEXTURE: self.bake_texture,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
         }
         if restart:
@@ -105,7 +114,7 @@ class PhotogrammetryModel:
         (self.output_dir / "images").mkdir(exist_ok=True)
         for item in self.image_dir.iterdir():
             if item.is_file():
-                item.copy_into(self.output_dir / "images")
+                shutil.copy(item, self.output_dir / "images" / item.name)
 
         self.image_dir = self.output_dir / "images"
 
@@ -180,11 +189,30 @@ class PhotogrammetryModel:
             options=options,
         )
 
-        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
+    def simplify_mesh(self):
+        options = pycolmap.MeshSimplificationOptions()
+        options.target_face_ratio = 0.08
 
-    def convert_to_glb(self):
-        trimesh_mesh = trimesh.load_mesh(self.meshed_ply_path)
-        trimesh_mesh.export(self.meshed_glb_path, file_type="glb")
+        pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path, options=options)
+
+    def texture_mesh(self):
+        # No bindings for pycolmap texture mapping, so we use the CLI for now
+        subprocess.run(
+            [
+                "colmap",
+                "mesh_texturer",
+                "--input_path",
+                str(self.simplified_mesh_path),
+                "--output_path",
+                str(self.textured_dir),
+                "--workspace_path",
+                str(self.dense_dir),
+            ],
+            check=True,
+        )
+
+    def bake_texture(self):
+        bake_texture(self.textured_dir)
 
     def export_sparse_model(self):
         if self.output_file is None:
@@ -205,7 +233,7 @@ class PhotogrammetryModel:
         if self.meshed_glb_path.exists():
             print(f"Exporting dense model to {self.output_file}")
             self.output_file.parent.mkdir(parents=True, exist_ok=True)
-            self.meshed_glb_path.copy(self.output_file)
+            shutil.copy(self.meshed_glb_path, self.output_file)
             return
 
         raise RuntimeError("No dense reconstruction available; run pipeline first.")
