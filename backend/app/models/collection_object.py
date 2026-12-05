@@ -28,6 +28,8 @@ class CollectionObject(Base):
     triangles: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # A strip of frames that turn the model once; the collection plays it on the object's card.
+    turntable_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # True when the model is the sample scan published by the demo pipeline, not the uploaded photos.
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     # The museum record: accession number, maker, date, place, material, credit line, provenance.

@@ -129,8 +129,9 @@ def delete_object(object_id: int, request: Request, db: Db, settings: SettingsDe
     for folder in folders:
         if owned_folder(settings, folder):
             shutil.rmtree(folder, ignore_errors=True)
-    if obj.thumbnail_path and not is_sample(obj.thumbnail_path):
-        resolve(settings, obj.thumbnail_path).unlink(missing_ok=True)
+    for image in (obj.thumbnail_path, obj.turntable_path):
+        if image and not is_sample(image):
+            resolve(settings, image).unlink(missing_ok=True)
 
 
 @router.get("/{object_id}/model")
@@ -179,15 +180,38 @@ def record_visit(object_id: int, request: Request, db: Db, user: OptionalUser) -
         db.commit()
 
 
+def stored_image(settings: SettingsDep, stored: str | None, what: str) -> Path:
+    if not stored:
+        raise HTTPException(status_code=404, detail=f"This object has no {what} yet.")
+    path = resolve(settings, stored)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"The {what} file is missing.")
+    return path
+
+
+async def save_image(request: Request, settings: SettingsDep, current: str | None, name: str, what: str) -> str:
+    """Stores a PNG, JPEG or WebP body of at most 3 MB as thumbnails/<name>.<ext> and returns that path."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_THUMBNAIL_BYTES:
+            raise HTTPException(status_code=413, detail=f"The {what} is larger than 3 MB.")
+    extension = sniff(bytes(body[:16])) or (".webp" if body[:4] == WEBP[0] and body[8:12] == WEBP[1] else None)
+    if extension is None:
+        raise HTTPException(status_code=422, detail=f"The {what} must be a PNG, JPEG or WebP image.")
+    relative = f"thumbnails/{name}{extension}"
+    target = settings.storage_dir / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(body)
+    if current and current != relative and not is_sample(current):
+        resolve(settings, current).unlink(missing_ok=True)  # One in another format replaced it.
+    return relative
+
+
 @router.get("/{object_id}/thumbnail")
 def get_thumbnail(object_id: int, request: Request, db: Db, user: OptionalUser, settings: SettingsDep) -> Response:
     obj = get_visible(db, object_id, user)
-    if not obj.thumbnail_path:
-        raise HTTPException(status_code=404, detail="This object has no thumbnail yet.")
-    path = resolve(settings, obj.thumbnail_path)
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="The thumbnail file is missing.")
-    return cached_file(request, path)
+    return cached_file(request, stored_image(settings, obj.thumbnail_path, "thumbnail"))
 
 
 @router.put("/{object_id}/thumbnail", response_model=ObjectOut)
@@ -195,21 +219,25 @@ async def put_thumbnail(object_id: int, request: Request, db: Db, settings: Sett
     obj = db.get(CollectionObject, object_id)
     if obj is None:
         raise HTTPException(status_code=404, detail="Object not found.")
-    body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_THUMBNAIL_BYTES:
-            raise HTTPException(status_code=413, detail="The thumbnail is larger than 3 MB.")
-    extension = sniff(bytes(body[:16])) or (".webp" if body[:4] == WEBP[0] and body[8:12] == WEBP[1] else None)
-    if extension is None:
-        raise HTTPException(status_code=422, detail="The thumbnail must be a PNG, JPEG or WebP image.")
-    relative = f"thumbnails/{object_id}{extension}"
-    target = settings.storage_dir / relative
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(body)
-    if obj.thumbnail_path and obj.thumbnail_path != relative and not is_sample(obj.thumbnail_path):
-        resolve(settings, obj.thumbnail_path).unlink(missing_ok=True)  # A cover in another format replaced it.
-    obj.thumbnail_path = relative
+    obj.thumbnail_path = await save_image(request, settings, obj.thumbnail_path, str(object_id), "thumbnail")
+    obj.updated_at = utcnow()
+    db.commit()
+    return object_out(db, obj)
+
+
+@router.get("/{object_id}/turntable")
+def get_turntable(object_id: int, request: Request, db: Db, user: OptionalUser, settings: SettingsDep) -> Response:
+    """A strip of frames, side by side, that turn the model once around its up axis."""
+    obj = get_visible(db, object_id, user)
+    return cached_file(request, stored_image(settings, obj.turntable_path, "turntable"))
+
+
+@router.put("/{object_id}/turntable", response_model=ObjectOut)
+async def put_turntable(object_id: int, request: Request, db: Db, settings: SettingsDep, _: Curator) -> ObjectOut:
+    obj = db.get(CollectionObject, object_id)
+    if obj is None:
+        raise HTTPException(status_code=404, detail="Object not found.")
+    obj.turntable_path = await save_image(request, settings, obj.turntable_path, f"{object_id}-turntable", "turntable")
     obj.updated_at = utcnow()
     db.commit()
     return object_out(db, obj)

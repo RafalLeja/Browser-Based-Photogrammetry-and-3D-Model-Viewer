@@ -155,6 +155,9 @@ class JobContext:
             obj.status = "ready"
             obj.up = None
             obj.splat_path = None  # splats of an earlier run would not match this model
+            if obj.turntable_path:  # nor would the turntable: the object page captures a new one
+                (self.settings.storage_dir / obj.turntable_path).unlink(missing_ok=True)
+                obj.turntable_path = None
             obj.triangles = manifest.get("triangles")
             obj.file_size = manifest.get("file_size")
             obj.dimensions_mm = manifest.get("dimensions_mm")

@@ -85,6 +85,18 @@ export interface ScreenshotOptions {
   background?: string;
 }
 
+export interface TurntableOptions {
+  /** Frames for one full turn. Default 36, 10 degrees apart, like a product spin. */
+  frames?: number;
+  /** Width of each frame in pixels, at most the model's size on screen. Default 400. */
+  frameWidth?: number;
+  /** Width divided by height of each frame. Default 4 / 3, the shape of a collection card. */
+  aspect?: number;
+  /** Image type for canvas.toBlob. Default 'image/webp'. */
+  type?: string;
+  quality?: number;
+}
+
 export interface ExportOptions {
   /** Multiplies every coordinate: 1000 turns metres into the millimetres 3D printers expect. Default 1. */
   scale?: number;
@@ -278,6 +290,11 @@ export interface Viewer {
   setSection(options: SectionOptions): void;
   /** The current view as an image, without pins and labels. */
   screenshot(options?: ScreenshotOptions): Promise<Blob>;
+  /**
+   * One turn around the model, from the current height and distance, as frames side by side in one
+   * image. The view on screen does not move.
+   */
+  turntable(options?: TurntableOptions): Promise<Blob>;
   /** Subscribe to an event. Returns a function that unsubscribes. */
   on<K extends keyof ViewerEvents>(type: K, handler: (event: ViewerEvents[K]) => void): Unsubscribe;
   /** Stop rendering, free GPU memory, remove listeners and the canvas. */

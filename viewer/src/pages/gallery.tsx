@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, type CollectionObject, type ObjectQuery } from '../api';
+import { api, type ObjectQuery } from '../api';
 import { useAuth } from '../auth';
 import { Icon } from '../components/icon';
+import { ObjectCard } from '../components/object-card';
 import { EmptyState, ErrorState, useAsync, useDocumentTitle } from '../components/ui';
-import { formatCount, formatRelative } from '../lib/format';
-import { licenseBadge } from '../lib/museum';
 
 const PAGE_SIZE = 24;
 const SORTS: { value: NonNullable<ObjectQuery['sort']>; label: string }[] = [
@@ -19,46 +18,6 @@ const STATUSES: { value: NonNullable<ObjectQuery['status']>; label: string }[] =
   { value: 'failed', label: 'Failed' },
   { value: 'all', label: 'All' },
 ];
-
-function ObjectCard({ object }: { object: CollectionObject }) {
-  return (
-    <Link to={object.status === 'ready' ? `/objects/${object.id}` : `/jobs/${object.job_id}`} className="card">
-      <div className="card-media">
-        {object.thumbnail_url ? (
-          <img src={object.thumbnail_url} alt="" loading="lazy" decoding="async" />
-        ) : (
-          <div className="card-placeholder">
-            <Icon name="box" />
-          </div>
-        )}
-        <div className="card-badges">
-          {object.status !== 'ready' ? <span className="badge">{object.status === 'processing' ? 'Processing' : 'Failed'}</span> : null}
-          {object.is_demo ? <span className="badge">Demo</span> : null}
-          {object.license ? <span className="badge" title="Licence">{licenseBadge(object.license)}</span> : null}
-          {object.annotation_count > 0 ? (
-            <span className="badge">
-              <Icon name="pin" /> {object.annotation_count}
-            </span>
-          ) : null}
-        </div>
-      </div>
-      <div className="card-body">
-        <h3 className="card-title">{object.title}</h3>
-        <div className="card-meta">
-          {object.tags.slice(0, 3).map((tag) => (
-            <span key={tag} className="tag">
-              {tag}
-            </span>
-          ))}
-          <span>
-            {object.triangles ? `${formatCount(object.triangles)} triangles · ` : ''}
-            {formatRelative(object.created_at)}
-          </span>
-        </div>
-      </div>
-    </Link>
-  );
-}
 
 function SkeletonGrid() {
   return (

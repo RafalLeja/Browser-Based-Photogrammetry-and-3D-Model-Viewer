@@ -34,6 +34,7 @@ import type {
   SectionOptions,
   ToneMappingName,
   Tool,
+  TurntableOptions,
   Unsubscribe,
   Vec3,
   Viewer,
@@ -52,6 +53,9 @@ const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(1, 0.6, 1).normalize();
 /** A pointer that moves less than this between press and release is a click, not a drag. */
 const CLICK_SLOP_PX = 6;
 const CLICK_MAX_MS = 500;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+/** The widest image a browser encodes as WebP. */
+const MAX_WEBP_SIZE = 16383;
 const FLIGHT_MS = 750;
 /** Pins hidden behind the model are re-checked at most this often while the camera moves. */
 const OCCLUSION_INTERVAL_MS = 120;
@@ -658,6 +662,79 @@ class ViewerImpl implements Viewer {
     });
   }
 
+  turntable(options?: TurntableOptions): Promise<Blob> {
+    const frames = Math.max(2, Math.round(options?.frames ?? 36));
+    const aspect = options?.aspect ?? 4 / 3;
+    const canvas = this.renderer.domElement;
+    const target = this.controls.target.clone();
+    const start = { position: this.camera.position.clone(), quaternion: this.camera.quaternion.clone() };
+    const offset = start.position.clone().sub(target);
+    // The camera circles the model's up axis (+Y once loaded) at the current height and distance,
+    // which looks the same as the object turning on a turntable.
+    const turnTo = (frame: number) => {
+      this.camera.position.copy(offset).applyAxisAngle(Y_AXIS, (2 * Math.PI * frame) / frames).add(target);
+      this.camera.lookAt(target);
+      this.camera.updateMatrixWorld();
+    };
+
+    // One crop for every frame, so the object turns in place instead of jumping about.
+    let points: { x: number; y: number }[] | null = [];
+    for (let frame = 0; frame < frames && points; frame++) {
+      turnTo(frame);
+      const corners = this.boxOnScreen();
+      points = corners ? points.concat(corners) : null;
+    }
+    const whole = [
+      { x: 0, y: 0 },
+      { x: canvas.width, y: canvas.height },
+    ];
+    const crop = subjectCrop(points ?? whole, canvas.width, canvas.height, aspect, points ? undefined : 0) ?? {
+      x: 0,
+      y: 0,
+      width: canvas.width,
+      height: canvas.height,
+    };
+    const width = Math.max(1, Math.min(options?.frameWidth ?? 400, Math.floor(MAX_WEBP_SIZE / frames), Math.round(crop.width)));
+    const height = Math.max(1, Math.round(width / aspect));
+
+    const strip = document.createElement('canvas');
+    strip.width = width * frames;
+    strip.height = height;
+    const context = strip.getContext('2d');
+    // Only the crop is rendered, at the frame's size: about ten times fewer pixels than the screen,
+    // which matters on a computer without a graphics card. Every frame is drawn and copied in this
+    // one task, so the screen never shows the turn or the smaller canvas.
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const pixelRatio = this.renderer.getPixelRatio();
+    this.camera.setViewOffset(canvas.width, canvas.height, crop.x, crop.y, crop.width, crop.height);
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(width, height, false);
+    try {
+      for (let frame = 0; frame < frames; frame++) {
+        turnTo(frame);
+        this.renderer.render(this.scene, this.camera);
+        context?.drawImage(canvas, frame * width, 0);
+      }
+    } finally {
+      this.camera.clearViewOffset();
+      this.camera.position.copy(start.position);
+      this.camera.quaternion.copy(start.quaternion);
+      this.camera.updateMatrixWorld();
+      this.renderer.setPixelRatio(pixelRatio);
+      this.renderer.setSize(size.x, size.y, false);
+      this.renderer.render(this.scene, this.camera);
+      this.needsRender = true;
+    }
+
+    return new Promise((resolve, reject) => {
+      strip.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error('[viewer] The browser could not encode the turntable'))),
+        options?.type ?? 'image/webp',
+        options?.quality ?? 0.85,
+      );
+    });
+  }
+
   on<K extends keyof ViewerEvents>(
     type: K,
     handler: (event: ViewerEvents[K]) => void,
@@ -991,6 +1068,13 @@ class ViewerImpl implements Viewer {
 
   /** The canvas pixels the model covers, padded and widened to `aspect`; null if it is off screen. */
   private subjectRect(aspect: number): { x: number; y: number; width: number; height: number } | null {
+    const points = this.boxOnScreen();
+    const canvas = this.renderer.domElement;
+    return points && subjectCrop(points, canvas.width, canvas.height, aspect);
+  }
+
+  /** The model box's corners in canvas pixels, or null when there is no model or one is behind the camera. */
+  private boxOnScreen(): { x: number; y: number }[] | null {
     if (!this.model) return null;
     const { min, max } = this.modelBox;
     const canvas = this.renderer.domElement;
@@ -1002,7 +1086,7 @@ class ViewerImpl implements Viewer {
           if (ndc.z < -1 || ndc.z > 1) return null; // A corner behind the camera: keep the whole view.
           points.push({ x: ((ndc.x + 1) / 2) * canvas.width, y: ((1 - ndc.y) / 2) * canvas.height });
         }
-    return subjectCrop(points, canvas.width, canvas.height, aspect);
+    return points;
   }
 
   private clearTools(): void {

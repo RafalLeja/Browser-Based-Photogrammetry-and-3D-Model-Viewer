@@ -24,16 +24,18 @@ form `{"detail": "Readable message."}` (validation errors: `{"detail": [{"loc": 
 | GET | `/objects/tags` | anyone | Tags of published objects with counts |
 | GET | `/objects/{id}` | anyone (drafts: curator) | One object |
 | PATCH | `/objects/{id}` | curator | `title`, `description`, `tags`, `up`, `dimensions_mm`, `record`, `license`, `alt_text` (for the last three `null` clears the value) |
-| DELETE | `/objects/{id}` | curator | Deletes the object, its notes, jobs and shared views, and its files: photos, model, cover and COLMAP workspace |
+| DELETE | `/objects/{id}` | curator | Deletes the object, its notes, jobs and shared views, and its files: photos, model, cover, turntable and COLMAP workspace |
 | GET | `/objects/{id}/model` | anyone (drafts: curator) | The model file; `ETag` + `Cache-Control: no-cache`, 304 when unchanged |
 | GET | `/objects/{id}/splats` | anyone (drafts: curator) | The photoreal view: Gaussian splats (SPZ) in the model's frame; 404 when the scan has none |
 | GET | `/objects/{id}/download` | visitors: open licences only; curators: always | The model file as an attachment named after the title |
 | POST | `/objects/{id}/visit` | anyone | Counts a visit (204). The same visitor counts once per object per 30 minutes; curators are not counted. |
 | GET | `/objects/{id}/thumbnail` | anyone | Cover image |
 | PUT | `/objects/{id}/thumbnail` | curator | Raw PNG, JPEG or WebP body, ≤ 3 MB |
+| GET | `/objects/{id}/turntable` | anyone | One turn of the model: 4:3 frames side by side in one image |
+| PUT | `/objects/{id}/turntable` | curator | Raw PNG, JPEG or WebP body, ≤ 3 MB |
 
 Object fields: `id, title, description, tags, record, license, downloadable, alt_text, visits,
-status, model_url, model_format, splat_url, up, dimensions_mm, triangles, file_size, thumbnail_url, is_demo,
+status, model_url, model_format, splat_url, up, dimensions_mm, triangles, file_size, thumbnail_url, turntable_url, is_demo,
 job_id, annotation_count, created_at, updated_at`.
 
 - `record`: the museum record, any of `accession_number, maker, date, place, material,
@@ -45,6 +47,8 @@ job_id, annotation_count, created_at, updated_at`.
 - `model_url` changes only when the model file does, so editing details never reloads the model.
 - `splat_url`: the photoreal view, or `null`. A new model clears it, because splats trained for
   an older model would not match.
+- `turntable_url`: the turntable the collection card plays, or `null`. The object page captures it
+  the first time a curator opens the object; a new model clears it, so the next visit captures it again.
 
 ## Uploads
 

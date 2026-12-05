@@ -107,6 +107,6 @@ the next job waits for them, since the worker runs one job at a time.
 - Database: `docker compose exec db pg_dump -U vitrine vitrine > vitrine.sql`.
 - Files: back up the `storage` volume (uploads, models, thumbnails). Uploaded photos can be
   deleted after a successful reconstruction if storage is tight; the models are what visitors see.
-- Deleting an object removes its photos, model, cover and COLMAP workspace. A successful run
+- Deleting an object removes its photos, model, cover, turntable and COLMAP workspace. A successful run
   deletes its COLMAP workspace (`~/.bbpa3mv/storage/<hash>`, often several GB); a failed run
   keeps it, so Retry resumes where it stopped.

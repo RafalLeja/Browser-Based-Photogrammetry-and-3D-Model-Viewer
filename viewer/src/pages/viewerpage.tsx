@@ -211,21 +211,24 @@ export function ViewerPage() {
     };
   }, [viewer, info, viewId, toast]);
 
-  // The first time a curator opens an object without a cover, the opening view becomes its cover.
+  // The first time a curator opens an object without a cover, the opening view becomes its cover,
+  // and one turn from that view becomes the turntable its card plays in the collection.
   const hasCover = Boolean(object.data?.thumbnail_url);
+  const hasTurntable = Boolean(object.data?.turntable_url);
   const setObjectData = object.setData;
   useEffect(() => {
-    if (!viewer || !info || !curator || hasCover || coverAttempted.current) return;
-    const timer = setTimeout(() => {
+    if (!viewer || !info || !curator || (hasCover && hasTurntable) || coverAttempted.current) return;
+    const timer = setTimeout(async () => {
       coverAttempted.current = true;
-      viewer
-        .screenshot({ maxSize: 1200, fit: 'subject' })
-        .then((image) => api.setThumbnail(objectId, image))
-        .then((updated) => setObjectData(updated))
-        .catch(() => undefined); // A missing cover is cosmetic; the curator can set one by hand.
+      try {
+        if (!hasCover) setObjectData(await api.setThumbnail(objectId, await viewer.screenshot({ maxSize: 1200, fit: 'subject' })));
+        if (!hasTurntable) setObjectData(await api.setTurntable(objectId, await viewer.turntable()));
+      } catch {
+        // Both are cosmetic: the curator can set a cover by hand, and a card without a turntable keeps still.
+      }
     }, 1200);
     return () => clearTimeout(timer);
-  }, [viewer, info, curator, hasCover, objectId, setObjectData]);
+  }, [viewer, info, curator, hasCover, hasTurntable, objectId, setObjectData]);
 
   // Raking light sweep: the light circles the object once, like a conservator moving a lamp.
   useEffect(() => {

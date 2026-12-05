@@ -79,7 +79,7 @@ that runs in any modern browser**.
 decoding · ruler with undo · categorised annotation pins with occlusion dimming · camera flights
 and guided tour · photoreal view (Gaussian splats, drawn by Spark) · section plane · colour, clay, wireframe and normals render modes · labelled
 overall dimensions · studio, outdoor, room and raking light with exposure and a movable key light
-· subject-cropped covers and screenshots · STL and OBJ export · shareable views and iframe embeds
+· subject-cropped covers and screenshots · a turntable of each object that plays on its collection card · STL and OBJ export · shareable views and iframe embeds
 that share scrolling with the host page · linked cameras for comparison · render on demand ·
 keyboard shortcuts (<kbd>M</kbd> measure, <kbd>N</kbd> note, <kbd>S</kbd> section, <kbd>D</kbd>
 dimensions, <kbd>1</kbd>–<kbd>4</kbd> render modes, <kbd>R</kbd> reset, <kbd>F</kbd> full screen,
@@ -180,10 +180,10 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 | Suite | Command | What it covers |
 |---|---|---|
-| API | `cd backend && uv run pytest` | 48 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, the optional photoreal view, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, cross-site protection |
+| API | `cd backend && uv run pytest` | 49 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, the optional photoreal view, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, covers and turntables, cross-site protection |
 | Pipeline | `cd photogrammetry-lib && uv run pytest` | 74 tests: storage hashing, still-camera background masks and match filtering, SIFT and matching options for photos taken far apart, finding COLMAP's CUDA build, AI outlines and model downloads, depth alignment, normals and COLMAP map files, the noise-matched Poisson depth, the floor from sparse points, splat frames, PLY headers, orientation from cameras, crop (and none after the outlines), fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
 | Viewer and web app | `cd viewer && npm test` | 64 unit tests: loading, framing, ruler maths, sections, dimensions, subject crops, linked cameras, model statistics, photo quality, citations, report order, light restore, formatting, job states |
-| End to end | `cd viewer && npm run e2e` | 23 browser tests against the real API and web app: browse, measure, share, sign-in rules, upload → job → annotate → edit → delete, inspect, raking light, museum record and citation, condition report, compare, kiosk, dashboard, command palette, photo check, scrolling over the 3D hero, phone layouts |
+| End to end | `cd viewer && npm run e2e` | 25 browser tests against the real API and web app: browse, measure, share, sign-in rules, upload → job → annotate → edit → delete, deleting a note during the tour, turning collection cards, inspect, raking light, museum record and citation, condition report, compare, kiosk, dashboard, command palette, photo check, scrolling over the 3D hero, phone layouts |
 | Types and build | `cd viewer && npm run check` | TypeScript for app, tests and e2e, then a production build |
 
 CI runs all of them on every pull request ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).

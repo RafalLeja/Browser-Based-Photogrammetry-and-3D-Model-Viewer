@@ -139,6 +139,22 @@ test('deleting a note during the guided tour ends the tour and keeps the page', 
   await expect(page.locator('.panel-title')).toHaveText('E2E tour'); // the page did not go blank
 });
 
+test('the object page captures a turntable that the card plays when pointed at', async ({ page }) => {
+  await signIn(page);
+  const id = await publish(page.request, 'E2E turntable');
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/v1/objects/${id}`)).json()).turntable_url, { timeout: 30_000 })
+    .toBeTruthy();
+
+  await page.goto('/collection?q=E2E%20turntable');
+  const card = page.locator('.card', { hasText: 'E2E turntable' });
+  await card.hover();
+  await expect(card.locator('.card-turntable')).toHaveCSS('opacity', '1');
+  await expect(card.locator('.card-turntable')).toHaveCSS('animation-name', 'card-turn');
+});
+
 test('compare shows two objects side by side', async ({ page, request }) => {
   const helmet = await helmetId(request);
   await page.goto(`/compare?a=${helmet}&b=${helmet}`);
