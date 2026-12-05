@@ -104,16 +104,16 @@ schema upgrades on start · SQLite for development, Postgres in production.
 **Pipeline** · COLMAP feature extraction, matching, sparse and dense reconstruction and Poisson
 meshing (pycolmap) · runs on any computer: with an NVIDIA GPU, COLMAP's patch match measures depth
 (on Windows through COLMAP's own CUDA program, `COLMAP_BIN`); without one, Depth Anything 3
-estimates it from each photo and COLMAP fuses it · AI outlines (BiRefNet) keep the floor
+estimates it from each photo and COLMAP fuses it · object outlines (BiRefNet) keep the floor
 and the room out of the model · dense matching on the sharpest photo of each viewpoint, with a lighter
 search, small gaps beside measured depth filled from Depth Anything 3, and the measured share
-reported in the job log · the AI models run on
+reported in the job log · the outline and depth models run on
 any DirectX 12 GPU on Windows (DirectML) · a Poisson depth matched to the noise of the points, so surfaces
 come out smooth instead of lumpy · a photoreal view: Gaussian splats trained by Brush on any GPU
 (NVIDIA, AMD, Intel, Apple), starting from the dense cloud · photos from a still camera with the object turned (turntable style) work too: the
 unchanging background is masked out and matches that do not move are dropped · clear failure
 messages that say what to change in the capture · post-processing that turns the scan upright from
-the camera poses, crops it around the cameras' target (unless the AI outlines already left the room
+the camera poses, crops it around the cameras' target (unless the object outlines already left the room
 out, so outstretched parts are never cut), removes floating fragments, scales it from a
 known height, decimates it and writes a GLB · meshopt compression · workspaces removed after a
 successful run.
@@ -121,7 +121,7 @@ successful run.
 ## Quick start
 
 **Requirements:** [uv](https://docs.astral.sh/uv/) (installs Python 3.14 for you), Node.js 22.18+
-and Git LFS. Reconstruction runs on any computer; the first one downloads two AI models (655 MB).
+and Git LFS. Reconstruction runs on any computer; the first one downloads the outline and depth models (655 MB).
 Without an NVIDIA GPU, depth comes from Depth Anything 3 (on any GPU on Windows, else the CPU):
 slower, and a little softer.
 With one, COLMAP measures it: on Linux, install pycolmap's CUDA build (`pycolmap-cuda12`) in place
@@ -185,7 +185,7 @@ More detail: [docs/architecture.md](docs/architecture.md).
 | Suite | Command | What it covers |
 |---|---|---|
 | API | `cd backend && uv run pytest` | 49 tests: auth, roles, rate limits, upload validation and zip slip, job lifecycle and clean-up, stopping COLMAP on cancel, the pipeline check, the optional photoreal view, search, museum record and licences, downloads, condition notes, visits, dashboard statistics, schema upgrades, shared views, caching, covers and turntables, cross-site protection |
-| Pipeline | `cd photogrammetry-lib && uv run pytest` | 85 tests: storage hashing, still-camera background masks and match filtering, SIFT and matching options for photos taken far apart, finding COLMAP's CUDA build, AI outlines and model downloads, view selection, depth alignment and gap filling, normals and COLMAP map files, the noise-matched Poisson depth, the floor from sparse points, splat frames and starting cloud, PLY headers, orientation from cameras, crop (and none after the outlines), fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
+| Pipeline | `cd photogrammetry-lib && uv run pytest` | 85 tests: storage hashing, still-camera background masks and match filtering, SIFT and matching options for photos taken far apart, finding COLMAP's CUDA build, object outlines and model downloads, view selection, depth alignment and gap filling, normals and COLMAP map files, the noise-matched Poisson depth, the floor from sparse points, splat frames and starting cloud, PLY headers, orientation from cameras, crop (and none after the outlines), fragments, scale, decimation, normals, GLB writer, PLY reader, CLI |
 | Viewer and web app | `cd viewer && npm test` | 64 unit tests: loading, framing, ruler maths, sections, dimensions, subject crops, linked cameras, model statistics, photo quality, citations, report order, light restore, formatting, job states |
 | End to end | `cd viewer && npm run e2e` | 25 browser tests against the real API and web app: browse, measure, share, sign-in rules, upload → job → annotate → edit → delete, deleting a note during the tour, turning collection cards, inspect, raking light, museum record and citation, condition report, compare, kiosk, dashboard, command palette, photo check, scrolling over the 3D hero, phone layouts |
 | Types and build | `cd viewer && npm run check` | TypeScript for app, tests and e2e, then a production build |

@@ -1,4 +1,4 @@
-"""AI vision that runs on any computer: the object's outline, and the depth seen in one photo.
+"""Vision models that run on any computer: the object's outline, and the depth seen in one photo.
 
 Two small, openly licensed networks run with ONNX Runtime: on the CPU everywhere, or on a GPU
 where the installed ONNX Runtime offers one (CUDA, DirectML, CoreML).

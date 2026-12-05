@@ -27,7 +27,7 @@ Turns a folder of photos into a web-ready 3D model.
    any GPU from the outlined photos, starting from the fused cloud (5000 steps), moved into the model's frame, cropped and compressed to SPZ
    by splat-transform (from `viewer/node_modules`).
 
-The AI models (BiRefNet lite, MIT; Depth Anything 3 Mono Large with int8 weights, Apache-2.0;
+The models (BiRefNet lite, MIT; Depth Anything 3 Mono Large with int8 weights, Apache-2.0;
 ONNX, 655 MB together) download on first use to `~/.bbpa3mv/models` (`VITRINE_MODELS_DIR`) and
 are checked by SHA-256. They run with ONNX Runtime: on Windows its DirectML build uses any
 DirectX 12 GPU, and an outline that does not fit in the GPU's memory falls back to the CPU.

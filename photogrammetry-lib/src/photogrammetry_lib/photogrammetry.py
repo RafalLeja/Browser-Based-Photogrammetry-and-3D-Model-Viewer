@@ -19,10 +19,10 @@ from .vision import write_subject_masks
 
 
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
-# 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
+# 3: a coarser, less trimmed Poisson mesh. 4: object outlines, single-photo depth without CUDA, and a
 # Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
 # 6: the sharpest of photos from one spot, a lighter patch match, and small gaps in its depth
-# filled with AI depth.
+# filled from single-photo depth.
 PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
@@ -286,7 +286,7 @@ class PhotogrammetryModel:
         )
 
     def outline_subject(self, names: list[str]) -> None:
-        """Masks the background in the undistorted photos, when the AI model can run (vision.py)."""
+        """Masks the background in the undistorted photos, when the outline model can run (vision.py)."""
         try:
             masked = write_subject_masks(self.dense_dir / "images", self.outline_dir, self.alpha_dir, names)
         except Exception as error:  # the outlines make a cleaner model; it works without them
@@ -327,7 +327,7 @@ class PhotogrammetryModel:
         pycolmap.patch_match_stereo(workspace_path=self.dense_dir, options=options)
 
     def complete_depth(self):
-        """Fills the holes patch match left on the object with AI depth (depth.py)."""
+        """Fills the holes patch match left on the object with Depth Anything's depth (depth.py)."""
         if self.backend is None:
             return  # all the depth already comes from Depth Anything
         try:

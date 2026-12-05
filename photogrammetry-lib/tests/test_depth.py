@@ -73,7 +73,7 @@ def test_maps_read_back_as_written(tmp_path: Path) -> None:
 
 def test_the_fill_follows_the_measured_depth_where_the_estimate_drifts() -> None:
     truth = np.tile(np.linspace(0.4, 0.6, 100, dtype=np.float32), (50, 1))  # inverse depth
-    drifting = truth * np.linspace(0.9, 1.1, 100, dtype=np.float32)  # the AI's slow drift
+    drifting = truth * np.linspace(0.9, 1.1, 100, dtype=np.float32)  # the estimate's slow drift
     known = np.ones(truth.shape, bool)
     known[:, 40:60] = False  # the hole patch match left
 
