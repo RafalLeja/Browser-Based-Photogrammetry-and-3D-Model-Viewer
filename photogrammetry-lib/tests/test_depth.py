@@ -4,7 +4,15 @@ import numpy as np
 import pycolmap
 import pytest
 
-from photogrammetry_lib.depth import depth_map, fit_inverse_depth, normal_map, write_map
+from photogrammetry_lib.depth import (
+    complete_depth_maps,
+    depth_map,
+    fit_inverse_depth,
+    follow,
+    normal_map,
+    read_map,
+    write_map,
+)
 
 
 def test_the_fit_finds_scale_and_shift_despite_outliers() -> None:
@@ -52,6 +60,58 @@ def test_maps_are_written_as_colmap_reads_them(tmp_path: Path) -> None:
     read.read(tmp_path / "d.bin")
     assert (read.width, read.height) == (6, 4)
     np.testing.assert_array_equal(read.to_array(), depth)
+
+
+def test_maps_read_back_as_written(tmp_path: Path) -> None:
+    depth = np.random.default_rng(0).uniform(1, 2, (4, 6)).astype(np.float32)
+    normals = np.random.default_rng(1).normal(size=(4, 6, 3)).astype(np.float32)
+    write_map(tmp_path / "d.bin", depth)
+    write_map(tmp_path / "n.bin", normals)
+    np.testing.assert_array_equal(read_map(tmp_path / "d.bin"), depth)
+    np.testing.assert_array_equal(read_map(tmp_path / "n.bin"), normals)
+
+
+def test_the_fill_follows_the_measured_depth_where_the_estimate_drifts() -> None:
+    truth = np.tile(np.linspace(0.4, 0.6, 100, dtype=np.float32), (50, 1))  # inverse depth
+    drifting = truth * np.linspace(0.9, 1.1, 100, dtype=np.float32)  # the AI's slow drift
+    known = np.ones(truth.shape, bool)
+    known[:, 40:60] = False  # the hole patch match left
+
+    followed = follow(drifting, truth, known)
+
+    hole = ~known
+    assert np.abs(followed - truth)[hole].max() < 0.05 * np.abs(drifting - truth)[hole].max()
+
+
+def test_holes_on_the_object_are_filled_with_fitted_depth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from photogrammetry_lib import vision
+
+    dense = tmp_path / "dense"
+    reconstruction = pycolmap.Reconstruction()
+    camera = pycolmap.Camera(model="PINHOLE", width=80, height=60, params=[80, 80, 40, 30], camera_id=1)
+    reconstruction.add_camera_with_trivial_rig(camera)
+    image = pycolmap.Image(name="p.jpg", points2D=[], camera_id=1, image_id=1)
+    reconstruction.add_image_with_trivial_frame(image, pycolmap.Rigid3d())
+    (dense / "sparse").mkdir(parents=True)
+    reconstruction.write(str(dense / "sparse"))
+    (dense / "images").mkdir()
+    pycolmap.Bitmap.from_array(np.full((60, 80, 3), 100, np.uint8)).write(str(dense / "images" / "p.jpg"))
+    truth = np.tile(np.linspace(2.0, 2.5, 80, dtype=np.float32), (60, 1))  # a wall turned a little
+    measured = truth.copy()
+    measured[20:40, 30:50] = 0  # plain paint: no depth
+    for folder in ("depth_maps", "normal_maps"):
+        (dense / "stereo" / folder).mkdir(parents=True)
+    write_map(dense / "stereo" / "depth_maps" / "p.jpg.geometric.bin", measured)
+    write_map(dense / "stereo" / "normal_maps" / "p.jpg.geometric.bin", normal_map(measured, camera.calibration_matrix()))
+    monkeypatch.setattr(vision, "session", lambda model: object())
+    monkeypatch.setattr(vision, "relative_depth", lambda net, rgb: 3 / truth + 1)  # right up to scale and shift
+
+    assert complete_depth_maps(dense) == pytest.approx(1.0)
+
+    depth = read_map(dense / "stereo" / "depth_maps" / "p.jpg.geometric.bin")
+    np.testing.assert_allclose(depth[20:40, 30:50], truth[20:40, 30:50], rtol=1e-3)
+    normals = read_map(dense / "stereo" / "normal_maps" / "p.jpg.geometric.bin")
+    assert (normals[20:40, 30:50, 2] < -0.9).all()  # facing the camera
 
 
 def test_normals_of_a_wall_facing_the_camera_point_back_at_it() -> None:
