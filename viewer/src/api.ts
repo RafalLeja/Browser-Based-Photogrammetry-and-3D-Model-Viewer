@@ -39,6 +39,8 @@ export interface CollectionObject {
   triangles: number | null;
   file_size: number | null;
   thumbnail_url: string | null;
+  /** One turn of the model as 4:3 frames side by side, played on the object's card. */
+  turntable_url: string | null;
   is_demo: boolean;
   job_id: number | null;
   annotation_count: number;
@@ -209,6 +211,8 @@ export const api = {
   deleteObject: (id: number) => request<void>(`/objects/${id}`, { method: 'DELETE' }),
   setThumbnail: (id: number, image: Blob) =>
     request<CollectionObject>(`/objects/${id}/thumbnail`, { method: 'PUT', body: image, headers: { 'Content-Type': image.type } }),
+  setTurntable: (id: number, strip: Blob) =>
+    request<CollectionObject>(`/objects/${id}/turntable`, { method: 'PUT', body: strip, headers: { 'Content-Type': strip.type } }),
 
   annotations: (objectId: number) => request<Annotation[]>(`/objects/${objectId}/annotations`),
   createAnnotation: (objectId: number, body: Pick<Annotation, 'position' | 'normal'> & NoteFields) =>

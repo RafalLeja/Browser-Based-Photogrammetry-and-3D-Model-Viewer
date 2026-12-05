@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from app.core.config import Settings
 from app.worker.runner import Worker
 from tests.conftest import PNG, upload
 
@@ -94,6 +95,27 @@ def test_thumbnail_upload_checks_the_image_type(curator: TestClient, worker: Wor
     assert curator.put(f"/api/v1/objects/{object_id}/thumbnail", content=b"GIF89a....").status_code == 422
     body = curator.put(f"/api/v1/objects/{object_id}/thumbnail", content=PNG).json()
     assert curator.get(body["thumbnail_url"]).content == PNG
+
+
+def test_the_turntable_is_kept_apart_from_the_cover_and_dropped_with_a_new_model(
+    curator: TestClient, worker: Worker, settings: Settings
+) -> None:
+    from app.models import Job
+    from app.worker.runner import JobContext
+
+    object_id = publish(curator, worker, "Vase")
+    assert curator.get(f"/api/v1/objects/{object_id}").json()["turntable_url"] is None
+    assert curator.put(f"/api/v1/objects/{object_id}/turntable", content=b"GIF89a....").status_code == 422
+    body = curator.put(f"/api/v1/objects/{object_id}/turntable", content=PNG).json()
+    assert body["thumbnail_url"] is None
+    assert curator.get(body["turntable_url"]).content == PNG
+
+    # Frames of the old model would turn the wrong object on its card.
+    with curator.app.state.sessionmaker() as db:
+        ctx = JobContext(curator.app.state.sessionmaker, settings, db.get(Job, body["job_id"]))
+    ctx.publish(f"samples:{settings.demo_model}", is_demo=True)
+    assert curator.get(f"/api/v1/objects/{object_id}").json()["turntable_url"] is None
+    assert not (settings.storage_dir / "thumbnails" / f"{object_id}-turntable.png").exists()
 
 
 def test_cross_site_writes_are_refused_and_headers_are_set(curator: TestClient, worker: Worker) -> None:

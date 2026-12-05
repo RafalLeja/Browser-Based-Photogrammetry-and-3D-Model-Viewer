@@ -1316,11 +1316,39 @@ textarea {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform var(--slow) var(--ease-out);
+  transition:
+    transform var(--slow) var(--ease-out),
+    opacity var(--base) var(--ease-out);
 }
 
 .card:hover .card-media img {
   transform: scale(1.04);
+}
+
+/* The object turning: frames side by side in one image, stepped through while the card is pointed
+   at (or, on a touch screen, while it is in view). Over a cover, the cover fades out. */
+.card-turntable {
+  position: absolute;
+  inset: 0;
+  background-size: calc(var(--frames) * 100%) 100%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity var(--base) var(--ease-out);
+}
+
+.card:is(:hover, :focus-visible, [data-turning]) .card-turntable {
+  opacity: 1;
+  animation: card-turn calc(var(--frames) * 90ms) steps(var(--frames), jump-none) infinite;
+}
+
+.card:is(:hover, :focus-visible, [data-turning]) .card-media[data-turntable] img {
+  opacity: 0;
+}
+
+@keyframes card-turn {
+  to {
+    background-position-x: 100%;
+  }
 }
 
 .card-placeholder {

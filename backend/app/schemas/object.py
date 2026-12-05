@@ -131,6 +131,7 @@ class ObjectOut(BaseModel):
     triangles: int | None
     file_size: int | None
     thumbnail_url: str | None
+    turntable_url: str | None
     is_demo: bool
     job_id: int | None
     annotation_count: int

@@ -178,7 +178,9 @@ erDiagram
 - `camera-move` fires on every frame the camera moves; the compare page mirrors it into the other
   viewer with `mirrorView`, which keeps the angle and the zoom relative to each model's size.
 - `screenshot({ fit: 'subject' })` crops to the model's projected bounding box, for covers and
-  report images; `exportModel()` writes STL or OBJ from a shallow clone turned to Z up.
+  report images. `turntable()` circles the camera around the up axis in one task and renders only
+  the crop that holds the model in every frame, at the frame's size, so the screen never shows the
+  turn and a computer without a graphics card is not held up for long; `exportModel()` writes STL or OBJ from a shallow clone turned to Z up.
 
 ## Schema upgrades
 

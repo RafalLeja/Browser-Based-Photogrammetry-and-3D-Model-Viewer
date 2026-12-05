@@ -36,6 +36,7 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         triangles=obj.triangles,
         file_size=obj.file_size,
         thumbnail_url=f"{API}/objects/{obj.id}/thumbnail?v={version}" if obj.thumbnail_path else None,
+        turntable_url=f"{API}/objects/{obj.id}/turntable?v={version}" if obj.turntable_path else None,
         is_demo=obj.is_demo,
         job_id=job_id,
         annotation_count=annotations,
