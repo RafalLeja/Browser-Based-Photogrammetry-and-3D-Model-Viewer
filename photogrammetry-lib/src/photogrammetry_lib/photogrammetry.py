@@ -21,8 +21,8 @@ from .vision import write_subject_masks
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
 # 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
 # Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
-# 6: the sharpest of photos from one spot, a lighter patch match, and holes in its depth filled
-# with AI depth.
+# 6: the sharpest of photos from one spot, a lighter patch match, and small gaps in its depth
+# filled with AI depth.
 PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided

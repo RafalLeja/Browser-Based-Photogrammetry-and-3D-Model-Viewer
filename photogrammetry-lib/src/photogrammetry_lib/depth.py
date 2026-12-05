@@ -17,6 +17,10 @@ from scipy import ndimage
 MIN_POINTS = 20  # sparse points a photo needs for a trustworthy fit
 EDGE = 0.04  # a pixel whose depth jumps by more than this share to a neighbour is an edge: dropped
 GRID = 200  # cells across the longer side, on which filled depth is fitted to patch match's
+# Holes are filled only this share of the photo's longer side from measured depth (24 px at 1200):
+# cracks and small gaps, where the fit is pinned on every side. On a plush toy that patch match
+# barely measured, filling everything made a smooth guess of the shape: the face was lost.
+FILL_REACH = 0.02
 
 
 def fit_inverse_depth(disparity: np.ndarray, inverse_depth: np.ndarray) -> tuple[float, float] | None:
@@ -152,8 +156,9 @@ def complete_depth_maps(dense_dir: Path, alpha_dir: Path | None = None) -> float
 
     Patch match finds no depth where a surface is plain (velvet, painted plastic) or shiny. A
     single photo's depth has no such holes: fitted to the many pixels patch match did measure,
-    first as a whole and then locally (follow), it fills them. Fusion afterwards keeps only what
-    several photos agree on, as for patch match's own depth. Returns the share of the holes filled.
+    first as a whole and then locally (follow), it fills the ones within FILL_REACH of measured
+    depth. Fusion afterwards keeps only what several photos agree on, as for patch match's own
+    depth. Returns the share of the holes filled.
     """
     import pycolmap
 
@@ -162,7 +167,7 @@ def complete_depth_maps(dense_dir: Path, alpha_dir: Path | None = None) -> float
     reconstruction = pycolmap.Reconstruction(str(dense_dir / "sparse"))
     stereo = dense_dir / "stereo"
     rng = np.random.default_rng(0)
-    net, holes, filled = None, 0, 0
+    net, holes, filled, area, measured_area = None, 0, 0, 0, 0
     for image in sorted(reconstruction.images.values(), key=lambda i: i.name):
         depth_path = stereo / "depth_maps" / f"{image.name}.geometric.bin"
         normal_path = stereo / "normal_maps" / f"{image.name}.geometric.bin"
@@ -175,6 +180,8 @@ def complete_depth_maps(dense_dir: Path, alpha_dir: Path | None = None) -> float
             alpha = pycolmap.Bitmap.read(str(alpha_dir / f"{image.name}.png"), as_rgb=False).to_array()
             inside = resize(alpha.reshape(alpha.shape[:2]).astype(np.float32), *shape) >= 128
         known, hole = depth > 0, inside & (depth <= 0)
+        area += np.count_nonzero(inside)
+        measured_area += np.count_nonzero(known & inside)
         if np.count_nonzero(known) < MIN_POINTS or not hole.any():
             continue
         holes += np.count_nonzero(hole)
@@ -188,7 +195,8 @@ def complete_depth_maps(dense_dir: Path, alpha_dir: Path | None = None) -> float
         inverse = follow(fit[0] * disparity + fit[1], 1 / np.maximum(depth, 1e-12), known)
         measured = depth[known]
         estimate = depth_map(inverse, 1.0, 0.0, 0.5 * measured.min(), 2 * measured.max())
-        new = hole & (estimate > 0)
+        near = ndimage.distance_transform_edt(~known) <= FILL_REACH * max(shape)
+        new = hole & near & (estimate > 0)
         camera = reconstruction.cameras[image.camera_id]
         calibration = np.diag([shape[1] / camera.width, shape[0] / camera.height, 1.0]) @ camera.calibration_matrix()
         depth[new] = estimate[new]
@@ -196,6 +204,8 @@ def complete_depth_maps(dense_dir: Path, alpha_dir: Path | None = None) -> float
         write_map(depth_path, depth)
         write_map(normal_path, normals)
         filled += np.count_nonzero(new)
+    if area:  # how much of the object is measured and how much estimated, for the job log
+        print(f"Patch match measured depth on {measured_area / area:.0%} of the object's pixels; Depth Anything estimated {filled / area:.0%} more.")
     return filled / holes if holes else 0.0
 
 

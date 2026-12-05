@@ -83,7 +83,7 @@ def test_the_fill_follows_the_measured_depth_where_the_estimate_drifts() -> None
     assert np.abs(followed - truth)[hole].max() < 0.05 * np.abs(drifting - truth)[hole].max()
 
 
-def test_holes_on_the_object_are_filled_with_fitted_depth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_small_holes_on_the_object_are_filled_with_fitted_depth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from photogrammetry_lib import vision
 
     dense = tmp_path / "dense"
@@ -98,7 +98,8 @@ def test_holes_on_the_object_are_filled_with_fitted_depth(tmp_path: Path, monkey
     pycolmap.Bitmap.from_array(np.full((60, 80, 3), 100, np.uint8)).write(str(dense / "images" / "p.jpg"))
     truth = np.tile(np.linspace(2.0, 2.5, 80, dtype=np.float32), (60, 1))  # a wall turned a little
     measured = truth.copy()
-    measured[20:40, 30:50] = 0  # plain paint: no depth
+    measured[10:50, 20:22] = 0  # a crack in the measured depth
+    measured[20:44, 44:68] = 0  # a wide plain patch: too far from measured depth to fill
     for folder in ("depth_maps", "normal_maps"):
         (dense / "stereo" / folder).mkdir(parents=True)
     write_map(dense / "stereo" / "depth_maps" / "p.jpg.geometric.bin", measured)
@@ -106,12 +107,13 @@ def test_holes_on_the_object_are_filled_with_fitted_depth(tmp_path: Path, monkey
     monkeypatch.setattr(vision, "session", lambda model: object())
     monkeypatch.setattr(vision, "relative_depth", lambda net, rgb: 3 / truth + 1)  # right up to scale and shift
 
-    assert complete_depth_maps(dense) == pytest.approx(1.0)
+    assert 0.1 < complete_depth_maps(dense) < 0.5
 
     depth = read_map(dense / "stereo" / "depth_maps" / "p.jpg.geometric.bin")
-    np.testing.assert_allclose(depth[20:40, 30:50], truth[20:40, 30:50], rtol=1e-3)
+    np.testing.assert_allclose(depth[10:50, 20:22], truth[10:50, 20:22], rtol=1e-3)
+    assert (depth[24:40, 48:64] == 0).all()  # the middle of the patch stays unmeasured
     normals = read_map(dense / "stereo" / "normal_maps" / "p.jpg.geometric.bin")
-    assert (normals[20:40, 30:50, 2] < -0.9).all()  # facing the camera
+    assert (normals[10:50, 20:22, 2] < -0.9).all()  # facing the camera
 
 
 def test_normals_of_a_wall_facing_the_camera_point_back_at_it() -> None:
