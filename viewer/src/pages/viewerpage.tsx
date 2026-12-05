@@ -1,13 +1,14 @@
 // The object page: the 3D stage with its tool dock, and a side panel with the object's details,
 // notes, measurements, lighting and inspection tools. It talks to the viewer only through its
 // public API.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import type { EnvironmentOptions, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Viewer } from '../index';
+import type { EnvironmentOptions, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
+import type { SplatControls } from '../components/splat-stage';
 import { ConfirmDialog, Dialog, EmptyState, ErrorState, useAsync, useDocumentTitle, useInterval, useToast } from '../components/ui';
 import { escapeHtml, formatCount } from '../lib/format';
 import { DEFAULT_LIGHT, lightDirection, sharedLight, type LightState } from '../lib/light';
@@ -29,6 +30,8 @@ const STUDIO_HDR = `${import.meta.env.BASE_URL}hdr/studio_small_09_1k.hdr`;
 const TOUR_STEP_MS = 4500;
 const SWEEP_MS = 9000;
 type Tab = 'overview' | 'notes' | 'measure' | 'light' | 'inspect';
+// Spark and a WebGL renderer load only when a visitor turns the photoreal view on.
+const SplatStage = lazy(() => import('../components/splat-stage'));
 
 export function environmentOptions(light: LightState): EnvironmentOptions {
   if (light.environment === 'studio') return { hdrUrl: STUDIO_HDR, showBackground: light.background };
@@ -115,6 +118,8 @@ export function ViewerPage() {
   const [light, setLight] = useState<LightState>(DEFAULT_LIGHT);
   const [sweeping, setSweeping] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
+  const [photoreal, setPhotoreal] = useState<{ view: ViewState | null } | null>(null);
+  const splats = useRef<SplatControls | null>(null);
   const [renderMode, setRenderMode] = useState<RenderMode>('standard');
   const [dimensions, setDimensions] = useState(false);
   const [section, setSection] = useState({ enabled: false, axis: 'y' as SectionAxis, position: 0.5, flip: false });
@@ -286,9 +291,10 @@ export function ViewerPage() {
       const target = event.target as HTMLElement;
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
+      if (photoreal && ['m', 'n', 's', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
       else if (key === 'n' && curator) setTool(tool === 'annotate' ? 'orbit' : 'annotate');
-      else if (key === 'r') viewer?.resetView();
+      else if (key === 'r') resetView();
       else if (key === 'f') toggleFullscreen();
       else if (key === 's') setSection((s) => ({ ...s, enabled: !s.enabled }));
       else if (key === 'd') setDimensions((on) => !on);
@@ -300,6 +306,31 @@ export function ViewerPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  /** Switches between the mesh and the Gaussian splats, keeping the camera where it is. */
+  function togglePhotoreal() {
+    if (photoreal) {
+      const view = splats.current?.getView();
+      if (view) viewer?.setView(view, { animate: false });
+      setPhotoreal(null);
+      return;
+    }
+    // The mesh's tools would float over the splats without acting on them.
+    setTool('orbit');
+    setSection((s) => ({ ...s, enabled: false }));
+    setDimensions(false);
+    setPhotoreal({ view: viewer?.getView() ?? null });
+  }
+
+  function resetView() {
+    if (photoreal) splats.current?.reset();
+    else viewer?.resetView();
+  }
+
+  function zoom(factor: number) {
+    if (photoreal) splats.current?.zoom(factor);
+    else viewer?.zoom(factor);
+  }
 
   function toggleFullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -454,13 +485,36 @@ export function ViewerPage() {
           </div>
         )}
 
+        {photoreal && data?.splat_url ? (
+          <Suspense fallback={null}>
+            <SplatStage
+              url={data.splat_url}
+              label={`Photoreal 3D view of ${data.title}`}
+              view={photoreal.view}
+              autoRotate={autoRotate}
+              onReady={(controls) => (splats.current = controls)}
+            />
+          </Suspense>
+        ) : null}
+
         <div className="stage-top">
           <Link to="/collection" className="glass glass-pill">
             <Icon name="chevronLeft" /> Collection
           </Link>
           <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
             {data?.is_demo ? <span className="glass glass-pill">Demo reconstruction</span> : null}
-            {viewer && info ? (
+            {data?.splat_url ? (
+              <button
+                type="button"
+                className="glass glass-pill"
+                aria-pressed={Boolean(photoreal)}
+                onClick={togglePhotoreal}
+                title="Photoreal view: Gaussian splats show the object as the camera saw it. Measuring and notes work on the mesh."
+              >
+                <Icon name="sparkles" /> <span className="pill-label">Photoreal</span>
+              </button>
+            ) : null}
+            {viewer && info && !photoreal ? (
               <span className="glass glass-pill stage-chip" title="Graphics backend and triangle count">
                 <Icon name="chip" /> {viewer.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'} · {formatCount(info.triangles)} △
               </span>
@@ -518,20 +572,20 @@ export function ViewerPage() {
 
         <div className="glass dock" role="toolbar" aria-label="Viewer tools">
           <DockButton icon="orbit" label="Orbit" pressed={tool === 'orbit'} onClick={() => setTool('orbit')} disabled={!info} />
-          <DockButton icon="ruler" label="Measure" shortcut="M" pressed={tool === 'measure'} onClick={() => setTool(tool === 'measure' ? 'orbit' : 'measure')} disabled={!info} />
+          <DockButton icon="ruler" label="Measure" shortcut="M" pressed={tool === 'measure'} onClick={() => setTool(tool === 'measure' ? 'orbit' : 'measure')} disabled={!info || Boolean(photoreal)} />
           {curator ? (
-            <DockButton icon="pin" label="Add note" shortcut="N" pressed={tool === 'annotate'} onClick={() => setTool(tool === 'annotate' ? 'orbit' : 'annotate')} disabled={!info} />
+            <DockButton icon="pin" label="Add note" shortcut="N" pressed={tool === 'annotate'} onClick={() => setTool(tool === 'annotate' ? 'orbit' : 'annotate')} disabled={!info || Boolean(photoreal)} />
           ) : null}
-          <DockButton icon="section" label="Section" shortcut="S" pressed={section.enabled} onClick={() => setSection((s) => ({ ...s, enabled: !s.enabled }))} disabled={!info} />
-          <DockButton icon="box" label="Dimensions" shortcut="D" pressed={dimensions} onClick={() => setDimensions((on) => !on)} disabled={!info} />
+          <DockButton icon="section" label="Section" shortcut="S" pressed={section.enabled} onClick={() => setSection((s) => ({ ...s, enabled: !s.enabled }))} disabled={!info || Boolean(photoreal)} />
+          <DockButton icon="box" label="Dimensions" shortcut="D" pressed={dimensions} onClick={() => setDimensions((on) => !on)} disabled={!info || Boolean(photoreal)} />
           <span className="dock-divider" />
-          <DockButton icon="reset" label="Reset view" shortcut="R" onClick={() => viewer?.resetView()} disabled={!info} />
-          <DockButton icon="plus" label="Zoom in" onClick={() => viewer?.zoom(0.8)} disabled={!info} />
-          <DockButton icon="minus" label="Zoom out" onClick={() => viewer?.zoom(1.25)} disabled={!info} />
+          <DockButton icon="reset" label="Reset view" shortcut="R" onClick={resetView} disabled={!info} />
+          <DockButton icon="plus" label="Zoom in" onClick={() => zoom(0.8)} disabled={!info} />
+          <DockButton icon="minus" label="Zoom out" onClick={() => zoom(1.25)} disabled={!info} />
           <DockButton icon={autoRotate ? 'pause' : 'play'} label={autoRotate ? 'Stop turning' : 'Turn slowly'} pressed={autoRotate} onClick={() => setAutoRotate((v) => !v)} disabled={!info} />
           <span className="dock-divider" />
-          <DockButton icon="camera" label="Save image" onClick={() => void saveImage()} disabled={!info} />
-          <DockButton icon="share" label="Share this view" onClick={() => void openShare()} disabled={!info} />
+          <DockButton icon="camera" label="Save image" onClick={() => void saveImage()} disabled={!info || Boolean(photoreal)} />
+          <DockButton icon="share" label="Share this view" onClick={() => void openShare()} disabled={!info || Boolean(photoreal)} />
           <DockButton icon="maximize" label="Full screen" shortcut="F" onClick={toggleFullscreen} />
           <DockButton icon="keyboard" label="Keyboard shortcuts" shortcut="?" onClick={() => setDialog('shortcuts')} />
         </div>

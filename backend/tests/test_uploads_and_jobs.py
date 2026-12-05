@@ -88,6 +88,35 @@ def test_demo_pipeline_runs_every_stage_and_publishes_a_flagged_object(curator: 
     assert worker.run_once() is False  # Nothing left in the queue.
 
 
+def test_the_photoreal_view_is_optional_and_never_outlives_its_model(
+    curator: TestClient, worker: Worker, settings, monkeypatch, tmp_path
+) -> None:
+    from app.worker import runner
+
+    body = upload(curator)
+    worker.run_once()
+    url = f"/api/v1/objects/{body['object']['id']}"
+    assert curator.get(url).json()["splat_url"] is None
+    assert curator.get(f"{url}/splats").status_code == 404
+
+    with curator.app.state.sessionmaker() as db:
+        ctx = runner.JobContext(curator.app.state.sessionmaker, settings, db.get(Job, body["job"]["id"]))
+    monkeypatch.delenv("BRUSH_BIN", raising=False)
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: None)
+    runner.run_splats(ctx, tmp_path / "dense", tmp_path / "out")  # no Brush: the model stays, without splats
+    log = curator.get(f"/api/v1/jobs/{body['job']['id']}").json()["log"]
+    assert "No photoreal view: Brush (set BRUSH_BIN), Node.js" in log
+
+    splats = settings.storage_dir / "models" / str(ctx.object_id) / "splats.spz"
+    splats.parent.mkdir(parents=True, exist_ok=True)
+    splats.write_bytes(b"splats")
+    ctx.publish_splats(f"models/{ctx.object_id}/splats.spz")
+    assert curator.get(curator.get(url).json()["splat_url"]).content == b"splats"
+
+    ctx.publish(f"samples:{settings.demo_model}", is_demo=True)  # a new model: the old splats would not fit it
+    assert curator.get(url).json()["splat_url"] is None
+
+
 def test_a_queued_job_can_be_cancelled_and_retried(curator: TestClient, worker: Worker) -> None:
     body = upload(curator)
     job_id = body["job"]["id"]

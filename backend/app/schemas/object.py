@@ -125,6 +125,7 @@ class ObjectOut(BaseModel):
     status: str
     model_url: str | None
     model_format: str
+    splat_url: str | None
     up: list[float] | None
     dimensions_mm: list[float] | None
     triangles: int | None

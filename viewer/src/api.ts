@@ -32,6 +32,8 @@ export interface CollectionObject {
   status: 'processing' | 'ready' | 'failed';
   model_url: string | null;
   model_format: 'gltf' | 'ply';
+  /** The photoreal view: Gaussian splats (SPZ) in the model's frame, when the scan has them. */
+  splat_url: string | null;
   up: Vec3 | null;
   dimensions_mm: Vec3 | null;
   triangles: number | null;

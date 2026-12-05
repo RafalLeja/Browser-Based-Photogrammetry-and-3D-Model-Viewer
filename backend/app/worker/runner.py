@@ -1,9 +1,11 @@
 """Runs reconstruction jobs one at a time in a background thread.
 
 The real pipeline runs the photogrammetry CLI in a child process, as before, so a crash in
-COLMAP's native code cannot take the API down, and cancelling a job can stop it at once.
-Without a CUDA build of COLMAP (see photogrammetry_lib.cuda) the demo pipeline walks through the
-same stages and publishes a sample scan. Such objects are flagged `is_demo`, and the UI says so.
+COLMAP's native code cannot take the API down, and cancelling a job can stop it at once. It runs
+on any computer: with CUDA, COLMAP's patch match measures depth; without it, Depth Anything does
+on the CPU (see photogrammetry_lib.cuda). Brush then trains Gaussian splats for the photoreal
+view on any GPU, when it is installed. Only where pycolmap cannot load does the demo pipeline
+walk through the same stages and publish a sample scan, flagged `is_demo`, and the UI says so.
 """
 
 import json
@@ -30,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 CLI_PATH = REPO_ROOT / "photogrammetry-lib" / "cli.py"
 OPTIMIZE_SCRIPT = REPO_ROOT / "viewer" / "scripts" / "optimize-glb.mjs"
+SPLAT_TRANSFORM = REPO_ROOT / "viewer" / "node_modules" / "@playcanvas" / "splat-transform" / "bin" / "cli.mjs"
 MAX_LOG_CHARS = 64_000
 # A child process's output is saved, and cancellation checked, at most this often: COLMAP prints
 # thousands of lines, and one database write per line would hold up the API's own writes.
@@ -144,9 +147,18 @@ class JobContext:
             obj.is_demo = is_demo
             obj.status = "ready"
             obj.up = None
+            obj.splat_path = None  # splats of an earlier run would not match this model
             obj.triangles = manifest.get("triangles")
             obj.file_size = manifest.get("file_size")
             obj.dimensions_mm = manifest.get("dimensions_mm")
+            db.commit()
+
+    def publish_splats(self, splat_path: str) -> None:
+        with self.sessions() as db:
+            obj = db.get(CollectionObject, self.object_id)
+            if obj is None:
+                raise JobCancelled
+            obj.splat_path = splat_path
             db.commit()
 
     def _close_stage(self) -> None:
@@ -293,11 +305,44 @@ def run_colmap(ctx: JobContext) -> None:
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     raw_ply.unlink(missing_ok=True)
 
-    ctx.stage("publish")
+    # The model can be viewed while the splats train.
     ctx.publish(f"models/{ctx.object_id}/model.glb", is_demo=False, manifest=manifest)
+    run_splats(ctx, workspace / "dense", out_dir)
+    ctx.stage("publish")
     # shortcut: two uploads of the very same photos share one workspace (it is keyed by content);
     # removing it here makes the other one start over. Key workspaces by job if that ever matters.
     shutil.rmtree(workspace, ignore_errors=True)
+
+
+def run_splats(ctx: JobContext, dense: Path, out_dir: Path) -> None:
+    """The photoreal view: Gaussian splats from Brush, on any GPU (photogrammetry_lib.splats).
+
+    Optional: without Brush, Node.js or the viewer's splat-transform, or if training fails, the
+    model is published without it.
+    """
+    from photogrammetry_lib.splats import brush_program  # paths only, no pycolmap
+
+    node = shutil.which("node")
+    needs = {
+        "Brush (set BRUSH_BIN)": brush_program(),
+        "Node.js": node,
+        "splat-transform (npm install in viewer/)": SPLAT_TRANSFORM.is_file(),
+        "the undistorted photos": (dense / "sparse").is_dir(),
+    }
+    if missing := [name for name, found in needs.items() if not found]:
+        ctx.log(f"No photoreal view: {', '.join(missing)} not found.")
+        return
+    ctx.stage("splats")
+    splats = out_dir / "splats.spz"
+    command = [sys.executable, "-m", "photogrammetry_lib.splats", str(dense), str(out_dir / "manifest.json"), str(splats)]
+    try:
+        output = run_process(ctx, [*command, "--splat-transform", str(SPLAT_TRANSFORM), "--node", str(node)])
+        info = json.loads(output[-1])
+    except (RuntimeError, ValueError, IndexError) as error:  # the mesh is published; this is extra
+        ctx.log(f"The photoreal view could not be made, so the model is published without it: {error}")
+        return
+    ctx.log(f"Photoreal view: {info['splats']:,} Gaussian splats, {info['file_size'] / 1e6:.1f} MB.")
+    ctx.publish_splats(f"models/{ctx.object_id}/splats.spz")
 
 
 class Worker:

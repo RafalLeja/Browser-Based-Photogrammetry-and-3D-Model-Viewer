@@ -8,6 +8,7 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("dense", "Measuring depth", "Depth is estimated for every pixel and fused into a dense cloud."),
     ("mesh", "Building the surface", "A watertight surface is fitted to the dense cloud."),
     ("optimize", "Cleaning up", "Stray fragments are removed, the model is turned upright and slimmed."),
+    ("splats", "Photoreal view", "Gaussian splats learn how the photos look, on any GPU; the model is viewable meanwhile."),
     ("publish", "Publishing", "The model is added to the collection."),
 )
 

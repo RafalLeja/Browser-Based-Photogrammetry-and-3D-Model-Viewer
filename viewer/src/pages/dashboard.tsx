@@ -17,6 +17,7 @@ const STAGE_LABELS: Record<string, string> = {
   dense: 'Measuring depth',
   mesh: 'Building the surface',
   optimize: 'Cleaning up',
+  splats: 'Photoreal view',
   publish: 'Publishing',
 };
 

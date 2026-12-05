@@ -20,6 +20,8 @@ class CollectionObject(Base):
     # Relative to the storage dir, or "samples:<path>" for a bundled showcase file.
     model_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     model_format: Mapped[str] = mapped_column(String(10), default="gltf")
+    # The photoreal view: Gaussian splats (SPZ) in the model's frame, relative to the storage dir.
+    splat_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # The model's own up direction when it is not +Y up (raw COLMAP output).
     up: Mapped[list[float] | None] = mapped_column(JSON, nullable=True)
     dimensions_mm: Mapped[list[float] | None] = mapped_column(JSON, nullable=True)

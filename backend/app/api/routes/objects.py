@@ -145,6 +145,16 @@ def get_model(object_id: int, request: Request, db: Db, user: OptionalUser, sett
     return cached_file(request, path, media)
 
 
+@router.get("/{object_id}/splats")
+def get_splats(object_id: int, request: Request, db: Db, user: OptionalUser, settings: SettingsDep) -> Response:
+    """The photoreal view's Gaussian splats (SPZ), when the scan has them."""
+    obj = get_visible(db, object_id, user)
+    path = resolve(settings, obj.splat_path) if obj.splat_path else None
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="This object has no photoreal view.")
+    return cached_file(request, path, "application/octet-stream")
+
+
 @router.get("/{object_id}/download")
 def download_model(object_id: int, request: Request, db: Db, user: OptionalUser, settings: SettingsDep) -> Response:
     """The model file as an attachment. Visitors may download only openly licensed models."""

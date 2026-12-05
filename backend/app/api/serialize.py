@@ -30,6 +30,7 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         status=obj.status,
         model_url=f"{API}/objects/{obj.id}/model?v={model_version}" if obj.model_path else None,
         model_format=obj.model_format,
+        splat_url=f"{API}/objects/{obj.id}/splats?v={model_version}" if obj.splat_path else None,
         up=obj.up,
         dimensions_mm=obj.dimensions_mm,
         triangles=obj.triangles,
