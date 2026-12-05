@@ -20,8 +20,17 @@ from .vision import write_subject_masks
 
 # Raise when a change makes old workspaces wrong to resume. 2: cameras shared per lens.
 # 3: a coarser, less trimmed Poisson mesh. 4: object outlines, AI depth without CUDA, and a
-# Poisson depth that matches the cloud's noise.
-PIPELINE_VERSION = 4
+# Poisson depth that matches the cloud's noise. 5: affine-covariant SIFT and guided matching.
+PIPELINE_VERSION = 5
+
+# COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
+# matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
+# them and all 19 with 1861 points with them. COLMAP's GPU SIFT has neither, so the CPU extracts.
+SIFT_OPTIONS = (
+    "--FeatureExtraction.use_gpu", "0",
+    "--SiftExtraction.estimate_affine_shape", "1",
+    "--SiftExtraction.domain_size_pooling", "1",
+)  # fmt: skip
 
 
 class PhotogrammetryStep(Enum):
@@ -99,9 +108,10 @@ class PhotogrammetryModel:
             self.reconstruction = pycolmap.Reconstruction(self.sparse_dir)
 
         # Patch match needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
-        # With the program, the GPU steps (SIFT extraction and matching, patch match) run through
-        # it and the rest stays in pycolmap; the two read each other's files. Without CUDA every
-        # step runs on the CPU, and depth from single photos replaces patch match (see depth.py).
+        # With the program, SIFT extraction (on the CPU, see SIFT_OPTIONS), matching and patch match
+        # run through it and the rest stays in pycolmap; the two read each other's files. Without
+        # CUDA every step runs on the CPU, and depth from single photos replaces patch match (see
+        # depth.py).
         self.backend = dense_backend()
         self.program = None if self.backend in (None, "pycolmap") else self.backend
         self.device = "cuda" if self.backend == "pycolmap" else "cpu"
@@ -180,15 +190,19 @@ class PhotogrammetryModel:
                     "--image_list_path", str(image_list),
                     "--ImageReader.single_camera", "1" if single else "0",
                     *still,
+                    *SIFT_OPTIONS,
                 )  # fmt: skip
                 continue
+            extraction = pycolmap.FeatureExtractionOptions()
+            extraction.sift.estimate_affine_shape = extraction.sift.domain_size_pooling = True
             pycolmap.extract_features(
                 database_path=self.database_path,
                 image_path=self.image_dir,
                 image_names=names,
                 camera_mode=pycolmap.CameraMode.SINGLE if single else pycolmap.CameraMode.AUTO,
                 reader_options=reader,
-                device=self.device,
+                extraction_options=extraction,
+                device="cpu",
             )
 
     def feature_matching(self):
@@ -200,10 +214,12 @@ class PhotogrammetryModel:
                 "exhaustive_matcher",
                 "--database_path", str(self.database_path),
                 "--FeatureMatching.skip_geometric_verification", "1" if still else "0",
+                "--FeatureMatching.guided_matching", "0" if still else "1",
             )  # fmt: skip
         else:
             options = pycolmap.FeatureMatchingOptions()
             options.skip_geometric_verification = still
+            options.guided_matching = not still  # guided matching needs the geometry it skips
             pycolmap.match_exhaustive(
                 database_path=self.database_path,
                 matching_options=options,
