@@ -84,14 +84,16 @@ export function differenceHash(gray: Float32Array, width: number, height: number
   return hash;
 }
 
+/** Bits that differ between two 64-bit hashes. Counted 32 bits at a time: a BigInt loop froze the upload page at 500 photos. */
 export function hammingDistance(a: bigint, b: bigint): number {
-  let value = a ^ b;
-  let count = 0;
-  while (value) {
-    count += Number(value & 1n);
-    value >>= 1n;
-  }
-  return count;
+  const value = a ^ b;
+  return bitCount(Number(value & 0xffffffffn)) + bitCount(Number(value >> 32n));
+}
+
+function bitCount(n: number): number {
+  n -= (n >>> 1) & 0x55555555;
+  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
+  return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }
 
 function median(values: number[]): number {

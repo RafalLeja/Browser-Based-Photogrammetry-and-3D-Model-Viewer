@@ -14,6 +14,7 @@ import {
   laplacianVariance,
   type PhotoMeasure,
 } from '../src/lib/photo-quality.ts';
+import { frameTimes, isVideo } from '../src/lib/video-frames.ts';
 
 const W = 96;
 const H = 72;
@@ -54,6 +55,19 @@ test('identical photos hash the same and a different photo does not', () => {
   assert.equal(hammingDistance(differenceHash(card(), W, H), differenceHash(card(), W, H)), 0);
   assert.ok(hammingDistance(differenceHash(card(), W, H), differenceHash(card({ shift: 4 }), W, H)) > 8);
   assert.equal(hammingDistance(0b1011n, 0b0001n), 2);
+  assert.equal(hammingDistance(2n ** 64n - 1n, 0n), 64);
+  assert.equal(hammingDistance(1n << 63n, 1n << 31n), 2);
+});
+
+test('checking a full set of 500 photos for duplicates stays fast', () => {
+  // The upload page runs this after every photo it checks; it took half a second a time at 500.
+  let seed = 1;
+  const random32 = () => BigInt((seed = Math.imul(seed, 48271) >>> 0));
+  const set = Array.from({ length: 500 }, () => ({ ...measure(card()), hash: (random32() << 32n) | random32() }));
+  const start = performance.now();
+  assessPhotos(set);
+  const ms = performance.now() - start;
+  assert.ok(ms < 150, `took ${ms.toFixed(0)} ms`);
 });
 
 test('a photo set flags the blurry, the dark, the duplicate and the small photo, and passes the rest', () => {
@@ -73,6 +87,17 @@ test('a photo set flags the blurry, the dark, the duplicate and the small photo,
   assert.ok(issues[4].includes('dark'));
   assert.ok(issues[5].includes('duplicate'));
   assert.ok(issues[6].includes('small'));
+});
+
+test('a video gives two slots a second, at most 60, each sampled strictly inside the clip', () => {
+  assert.equal(frameTimes(10).length, 20);
+  assert.equal(frameTimes(30).length, 60);
+  assert.equal(frameTimes(45).length, 60);
+  assert.equal(frameTimes(0.2).length, 1);
+  const times = frameTimes(45).flat();
+  assert.ok(times.every((time, i) => time > 0 && time < 45 && (i === 0 || time > times[i - 1])));
+  assert.ok(isVideo({ name: 'vase.MOV', size: 1, type: '' }) && isVideo({ name: 'x', size: 1, type: 'video/mp4' }));
+  assert.ok(!isVideo({ name: 'vase.jpg', size: 1, type: 'image/jpeg' }));
 });
 
 test('a citation leaves out what the record does not have', () => {

@@ -12,6 +12,7 @@ const TIPS: { icon: IconName; title: string; points: string[] }[] = [
       'Take a photo every 10 to 15 degrees, so 25 to 35 per circle.',
       'Each spot on the surface should appear in at least two sharp photos, and more is better.',
       'No room to walk around? Keep the camera still and turn the object on a printed sheet or turntable that turns with it; Vitrine ignores everything that stays put.',
+      'Short on time? Film one slow 30 to 45 second circle instead, in 4K if the phone offers it; Vitrine keeps the sharpest frames as photos.',
     ],
   },
   {
@@ -39,6 +40,7 @@ const TIPS: { icon: IconName; title: string; points: string[] }[] = [
       'Hold still or use a tripod; blurry photos are dropped or add noise.',
       'Keep the same zoom for the whole set, and do not crop or edit photos.',
       'Fill most of the frame with the object; the background can be busy.',
+      'Upload the original files: messaging apps shrink photos to about 3 MP and wash out fine detail.',
     ],
   },
   {
@@ -54,7 +56,7 @@ const TIPS: { icon: IconName; title: string; points: string[] }[] = [
     icon: 'box',
     title: 'Pick a good subject',
     points: [
-      'Matte, textured surfaces reconstruct best: stone, wood, clay, fabric.',
+      'Matte, textured surfaces reconstruct best: stone, wood, clay, patterned fabric.',
       'Shiny, see-through or plain objects give too few points to track: dust them with a removable matte scanning spray, or stand them on a newspaper that turns with them.',
       'The object must keep its shape between photos: nothing may bend, fold or swing.',
     ],

@@ -8,6 +8,7 @@ import { Notice, useAsync, useDocumentTitle } from '../components/ui';
 import { formatBytes } from '../lib/format';
 import { ISSUE_LABELS, assessPhotos, checkPhoto, type PhotoIssue, type PhotoMeasure } from '../lib/photo-quality';
 import { DEFAULT_LIMITS, coverageLevel, isZip, readyToUpload, selectPhotos } from '../lib/photos';
+import { isVideo, videoFrames } from '../lib/video-frames';
 
 const PREVIEW_LIMIT = 48;
 
@@ -57,12 +58,21 @@ export function Upload() {
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const abortRef = useRef<(() => void) | null>(null);
+  const [extracting, setExtracting] = useState<string | null>(null);
+  const extractRef = useRef<AbortController | null>(null);
 
   const selection = useMemo(() => selectPhotos([], files, limits), [files, limits]);
   const ready = readyToUpload(selection, limits);
   const level = coverageLevel(selection.photoCount + (selection.zipCount ? 30 : 0));
 
-  useEffect(() => () => abortRef.current?.(), []); // Leaving the page cancels an upload in flight.
+  // Leaving the page cancels an upload or a video read in flight.
+  useEffect(
+    () => () => {
+      abortRef.current?.();
+      extractRef.current?.abort();
+    },
+    [],
+  );
 
   // Every new photo is checked in the background, two at a time; decoding happens off the main thread.
   useEffect(() => {
@@ -87,6 +97,8 @@ export function Upload() {
   const issueList = assessPhotos(measured.map((file) => measures.get(file)!));
   const issues = new Map(measured.map((file, index) => [file, issueList[index]]));
   const flagged = measured.filter((file) => issues.get(file)!.length > 0);
+  // Low resolution alone only warns: removing it would empty a whole set of small video frames.
+  const removable = flagged.filter((file) => issues.get(file)!.some((issue) => issue !== 'small'));
   const checking = photos.filter((file) => !measures.has(file)).length;
   const issueCounts = (Object.keys(ISSUE_LABELS) as PhotoIssue[])
     .map((issue) => [issue, issueList.filter((list) => list.includes(issue)).length] as const)
@@ -94,10 +106,34 @@ export function Upload() {
   const shown = onlyFlagged ? files.filter((file) => issues.get(file)?.length) : files;
 
   function add(incoming: File[]) {
-    const next = selectPhotos(files, incoming, limits);
+    const videos = incoming.filter(isVideo);
+    const next = selectPhotos(files, incoming.filter((file) => !isVideo(file)), limits);
+    const busy = extractRef.current !== null;
     setFiles(next.accepted);
-    setRejected(next.rejected.map(({ file, reason }) => ({ name: file.name, reason })));
+    setRejected([
+      ...next.rejected.map(({ file, reason }) => ({ name: file.name, reason })),
+      ...(busy ? videos.map((file) => ({ name: file.name, reason: 'Add it again once the video before it has been read.' })) : []),
+    ]);
     setError('');
+    if (videos.length && !busy) void extract(videos);
+  }
+
+  /** Turns each video into its sharpest frames, which then join the photos like any others. */
+  async function extract(videos: File[]) {
+    const controller = new AbortController();
+    extractRef.current = controller;
+    for (const video of videos) {
+      setExtracting(video.name);
+      try {
+        const frames = await videoFrames(video, (done, total) => setExtracting(`${video.name} · ${done} of ${total}`), controller.signal);
+        setFiles((current) => selectPhotos(current, frames, limits).accepted);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setRejected((list) => [...list, { name: video.name, reason: err instanceof Error ? err.message : String(err) }]);
+      }
+    }
+    extractRef.current = null;
+    setExtracting(null);
   }
 
   function onDrop(event: DragEvent) {
@@ -144,7 +180,7 @@ export function Upload() {
           <p className="eyebrow">New scan</p>
           <h1 className="page-title">Turn photos into a model.</h1>
           <p className="page-lede">
-            Add 30 to 80 sharp, overlapping photos taken all around the object. New to this? Read the <Link to="/guide">capture guide</Link> first.
+            Add 30 to 80 sharp, overlapping photos taken all around the object, or a 30 to 45 second video of the same walk. New to this? Read the <Link to="/guide">capture guide</Link> first.
           </p>
         </header>
 
@@ -163,8 +199,8 @@ export function Upload() {
               <span className="dropzone-icon">
                 <Icon name="upload" />
               </span>
-              <h2>Drop photos here</h2>
-              <p className="muted">JPEG or PNG photos, or a zip of them · up to {limits.max_photo_mb} MB per photo</p>
+              <h2>Drop photos or a video here</h2>
+              <p className="muted">JPEG or PNG photos, a zip of them, or an MP4 video · up to {limits.max_photo_mb} MB per photo</p>
               <div className="row" style={{ justifyContent: 'center' }}>
                 <button type="button" className="btn btn-sm" onClick={() => fileInput.current?.click()} disabled={uploading}>
                   Choose photos
@@ -177,7 +213,7 @@ export function Upload() {
                 ref={fileInput}
                 type="file"
                 multiple
-                accept="image/jpeg,image/png,.zip,application/zip"
+                accept="image/jpeg,image/png,.zip,application/zip,video/*"
                 hidden
                 onChange={(event) => {
                   add([...(event.target.files ?? [])]);
@@ -212,6 +248,18 @@ export function Upload() {
                     {rejected.length > 5 ? <li>and {rejected.length - 5} more</li> : null}
                   </ul>
                 </Notice>
+              </div>
+            ) : null}
+
+            {extracting ? (
+              <div className="photo-check" aria-live="polite">
+                <span className="photo-check-icon" data-state="busy">
+                  <Icon name="scan" />
+                </span>
+                <div>
+                  <strong>Taking frames from {extracting}</strong>
+                  <p className="muted small">The sharpest frame of each moment becomes a photo; nothing is sent yet.</p>
+                </div>
               </div>
             ) : null}
 
@@ -250,17 +298,19 @@ export function Upload() {
                         <button type="button" className="btn btn-sm btn-ghost" aria-pressed={onlyFlagged} onClick={() => setOnlyFlagged((v) => !v)}>
                           {onlyFlagged ? 'Show all' : 'Show them'}
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={uploading}
-                          onClick={() => {
-                            setFiles((list) => list.filter((file) => !flagged.includes(file)));
-                            setOnlyFlagged(false);
-                          }}
-                        >
-                          Remove {flagged.length}
-                        </button>
+                        {removable.length ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={uploading}
+                            onClick={() => {
+                              setFiles((list) => list.filter((file) => !removable.includes(file)));
+                              setOnlyFlagged(false);
+                            }}
+                          >
+                            Remove {removable.length}
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -328,7 +378,7 @@ export function Upload() {
                 </button>
               </div>
             ) : (
-              <button type="submit" className="btn btn-block" disabled={!ready.ok}>
+              <button type="submit" className="btn btn-block" disabled={!ready.ok || extracting !== null}>
                 Start reconstruction
               </button>
             )}
