@@ -77,11 +77,20 @@ def fetch(model: Model) -> Path:
     return path
 
 
-def session(model: Model):  # an onnxruntime.InferenceSession
+def session(model: Model, gpu: bool = True):  # an onnxruntime.InferenceSession
     import onnxruntime as ort  # here, so the rest of the library works without it
 
     available = ort.get_available_providers()
-    return ort.InferenceSession(str(fetch(model)), providers=[p for p in PROVIDERS if p in available])
+    providers = [p for p in PROVIDERS if p in available and (gpu or p == "CPUExecutionProvider")]
+    options = ort.SessionOptions()
+    if "DmlExecutionProvider" in providers:  # what DirectML needs, as ONNX Runtime's docs say
+        options.enable_mem_pattern = False
+        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    return ort.InferenceSession(str(fetch(model)), options, providers=providers)
+
+
+def on_cpu(net) -> bool:  # net: an InferenceSession
+    return net.get_providers()[0] == "CPUExecutionProvider"
 
 
 def read_rgb(path: Path) -> np.ndarray:
@@ -142,7 +151,15 @@ def write_subject_masks(image_dir: Path, mask_dir: Path, alpha_dir: Path, names:
             continue
         rgb = read_rgb(image_dir / name)
         net = net or session(SEGMENTER)
-        probability = subject_mask(net, rgb)
+        try:
+            probability = subject_mask(net, rgb)
+        except Exception as error:
+            # BiRefNet needs more memory than a 4 GB GPU has (a GTX 1050 Ti through DirectML).
+            if on_cpu(net):
+                raise
+            print(f"The GPU could not outline the object, so the CPU does ({str(error).strip()[-80:]}).")
+            net = session(SEGMENTER, gpu=False)
+            probability = subject_mask(net, rgb)
         inside = probability > 0.5
         if inside.mean() < MIN_SUBJECT:
             probability, inside = np.ones_like(probability), np.ones_like(inside)

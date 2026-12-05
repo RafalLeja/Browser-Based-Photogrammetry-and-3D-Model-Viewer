@@ -71,6 +71,27 @@ def test_masks_made_before_are_not_made_again(tmp_path: Path, monkeypatch: pytes
     assert vision.write_subject_masks(tmp_path / "images", tmp_path / "masks", tmp_path / "alpha") == 2
 
 
+def test_outlining_moves_to_the_cpu_when_the_gpu_runs_out_of_memory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class TooBigForTheGpu(FakeSegmenter):
+        def get_providers(self) -> list[str]:
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+        def run(self, _outputs, _feeds):
+            raise RuntimeError("Not enough memory resources are available to complete this operation.")
+
+    made = []
+
+    def fake_session(model, gpu=True):
+        made.append(gpu)
+        return TooBigForTheGpu() if gpu else FakeSegmenter()
+
+    monkeypatch.setattr(vision, "session", fake_session)
+    photos(tmp_path / "images")
+
+    assert vision.write_subject_masks(tmp_path / "images", tmp_path / "masks", tmp_path / "alpha") == 2
+    assert made == [True, False]  # one try on the GPU, then the CPU for every photo
+
+
 def test_relative_depth_comes_back_in_the_photos_proportions() -> None:
     class FakeDepth:
         def run(self, _outputs, feeds):
