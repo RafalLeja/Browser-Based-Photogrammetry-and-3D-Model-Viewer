@@ -1,10 +1,13 @@
 import gzip
+import json
 import struct
 from pathlib import Path
 
 import numpy as np
 import pycolmap
+import pytest
 
+from photogrammetry_lib import splats
 from photogrammetry_lib.splats import PLY_FLIP, eulers, spz_count, transform_actions, write_png
 
 
@@ -49,3 +52,28 @@ def test_the_splat_count_comes_from_the_spz_header(tmp_path: Path) -> None:
     (tmp_path / "v4.spz").write_bytes(struct.pack("<IIIBBBB", 0x5053474E, 4, 5678, 3, 12, 0, 6) + bytes(100))
     assert spz_count(tmp_path / "v3.spz") == 1234
     assert spz_count(tmp_path / "v4.spz") == 5678
+
+
+@pytest.mark.parametrize(("dense", "steps"), [(True, 5_000), (False, 15_000)])
+def test_brush_starts_from_the_dense_cloud_when_there_is_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dense: bool, steps: int) -> None:
+    workspace = tmp_path / "dense"
+    workspace.mkdir()
+    if dense:
+        (workspace / "fused.ply").write_bytes(b"ply")
+    (tmp_path / "manifest.json").write_text(json.dumps({"frame": {}, "bounds": []}))
+    trained = {}
+
+    def fake_train(_program, dataset: Path, _out, total: int, _resolution) -> Path:
+        trained.update(init=(dataset / "init.ply").is_file(), steps=total)
+        return tmp_path / "splats.ply"
+
+    monkeypatch.delenv("SPLAT_STEPS", raising=False)
+    monkeypatch.setattr(splats, "brush_program", lambda: "brush")
+    monkeypatch.setattr(splats, "train", fake_train)
+    monkeypatch.setattr(splats, "transform_actions", lambda frame, bounds: [])
+    monkeypatch.setattr(splats.subprocess, "run", lambda command, check: Path(command[-1]).write_bytes(b""))
+    monkeypatch.setattr(splats, "spz_count", lambda path: 0)
+
+    splats.main([str(workspace), str(tmp_path / "manifest.json"), str(tmp_path / "out.spz"), "--splat-transform", "cli.mjs"])
+
+    assert trained == {"init": dense, "steps": steps}

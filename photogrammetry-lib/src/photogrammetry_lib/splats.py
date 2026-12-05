@@ -12,7 +12,7 @@ PlayCanvas' splat-transform (MIT, run with Node) then moves the splats into the 
 outside the model or almost transparent, and compresses them to SPZ, a tenth of the PLY's size.
 
 Usage: python -m photogrammetry_lib.splats <dense workspace> <manifest.json> <out.spz>
-           --splat-transform <cli.mjs> [--steps 15000] [--resolution 1280]
+           --splat-transform <cli.mjs> [--steps 5000] [--resolution 1280]
 """
 
 import argparse
@@ -151,7 +151,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("output", type=Path, help="the splats (.spz)")
     parser.add_argument("--splat-transform", required=True, help="splat-transform's cli.mjs")
     parser.add_argument("--node", default="node")
-    parser.add_argument("--steps", type=int, default=int(os.environ.get("SPLAT_STEPS", 15_000)))
+    parser.add_argument("--steps", type=int, default=int(os.environ.get("SPLAT_STEPS", 0)) or None,
+                        help="training steps (default 5000 from the dense cloud, 15000 from the sparse points)")
     parser.add_argument("--resolution", type=int, default=int(os.environ.get("SPLAT_RESOLUTION", 1280)))
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(line_buffering=True)
@@ -164,8 +165,15 @@ def main(argv: list[str] | None = None) -> None:
     dataset = args.workspace
     if (args.workspace / "alpha").is_dir():
         dataset = cut_out(args.workspace, args.workspace / "alpha", work / "dataset")
-    print(f"Training Gaussian splats with Brush: {args.steps} steps at up to {args.resolution} px.")
-    ply = train(program, dataset, work / "trained", args.steps, args.resolution)
+    dense = (args.workspace / "fused.ply").is_file()
+    if dense:
+        # Brush starts from init.ply when the dataset has one: the dense cloud, not COLMAP's sparse
+        # points, so the splats begin on the surface. On monstree 5000 steps from it beat 15 000 from
+        # the sparse points (13.9 against 12.6 dB on held-out photos) in half the time; 10 000 gained nothing.
+        shutil.copyfile(args.workspace / "fused.ply", dataset / "init.ply")
+    steps = args.steps or (5_000 if dense else 15_000)
+    print(f"Training Gaussian splats with Brush from the {'dense' if dense else 'sparse'} points: {steps} steps at up to {args.resolution} px.")
+    ply = train(program, dataset, work / "trained", steps, args.resolution)
     command = [args.node, args.splat_transform, "--no-tty", "-w", str(ply), *transform_actions(manifest["frame"], manifest["bounds"]), str(args.output)]
     subprocess.run(command, check=True)
     shutil.rmtree(work, ignore_errors=True)
