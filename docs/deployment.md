@@ -14,15 +14,36 @@ CURATOR_PASSWORD='choose-a-strong-one' docker compose up --build
 
 Environment variables are listed in [`backend/.env.example`](../backend/.env.example).
 
-## Reconstruction on a GPU
+## Reconstruction
 
-The default API image is CPU-only, so `PIPELINE=auto` falls back to the demo pipeline.
-To reconstruct real photos:
+The pipeline runs on any computer. Only the dense step, which measures depth in every photo,
+depends on the machine:
+
+| Machine | Depth from |
+|---|---|
+| Any computer, no NVIDIA GPU (the default API image, a laptop, a Mac) | Depth Anything V2 estimates depth in each photo on the CPU; a robust fit to COLMAP's sparse points makes it metric, and COLMAP fuses it. Slower, and surfaces come out a little softer than measured stereo |
+| Linux with an NVIDIA GPU | COLMAP's patch match stereo, through pycolmap's CUDA build (`pycolmap-cuda12`) |
+| Windows with an NVIDIA GPU | COLMAP's patch match stereo, through COLMAP's own CUDA program (`COLMAP_BIN`, below) |
+
+The API log names the choice on start, for example `Reconstruction pipeline: colmap (pycolmap on
+the CPU, with depth from Depth Anything (no CUDA build of COLMAP was found))`. The demo pipeline
+runs only where pycolmap cannot load at all, or with `PIPELINE=demo`.
+
+The first reconstruction downloads two ONNX models into `~/.bbpa3mv/models` (set
+`VITRINE_MODELS_DIR` to move them; the API image keeps them in its storage volume), each pinned to
+a revision and checked by SHA-256: BiRefNet lite (MIT, 224 MB), which outlines the object in every
+photo so that the floor and the room stay out of the model, and Depth Anything V2 Small
+(Apache-2.0, 99 MB). ONNX Runtime runs them on the CPU. On a 4-core laptop CPU (an i5-8300H)
+outlining takes about 10 seconds per photo and depth about 3 seconds per photo, and fusing the
+depth maps about a minute. On a GPU machine the outlines run while the GPU matches, so they add
+little time.
+
+### In Docker with an NVIDIA GPU
 
 1. Base the API image on an NVIDIA CUDA runtime image and install a CUDA build of pycolmap.
 2. Run the container with GPU access (`docker run --gpus all …`, or `deploy.resources.reservations.devices` in Compose) and the NVIDIA Container Toolkit on the host.
 3. Install Node.js in the image (or a sidecar) so the worker can run `viewer/scripts/optimize-glb.mjs`; without it, models are published uncompressed and the job log says so.
-4. Set `PIPELINE=colmap`, so a missing GPU fails jobs loudly instead of falling back.
+4. Set `PIPELINE=colmap`, so a broken install fails jobs loudly instead of falling back to the demo.
 
 On a workstation without containers, the simplest path is to run the API directly
 (`uv run uvicorn app.main:app`) on the machine with the GPU.
@@ -43,8 +64,30 @@ own program instead; every other step stays in pycolmap on the CPU.
    says `Reconstruction pipeline: colmap (COLMAP with CUDA (…))`.
 
 Dense matching is capped at 1200 px per photo to keep GPU memory use low; on a GTX 1050 Ti (4 GB)
-it takes about 10 seconds per photo with COLMAP 4.0.4. Feature extraction and matching run on the
-CPU here, which is the slow part (about 2 minutes for 20 photos).
+it takes about 10 seconds per photo with COLMAP 4.0.4. Feature extraction runs on the CPU, because
+the affine-covariant SIFT that places photos taken far apart has no GPU version (about 30 seconds
+for 20 photos); matching runs on the GPU.
+
+### The photoreal view (Gaussian splats)
+
+After the model is published, the worker can train Gaussian splats of the scan: thousands of small,
+soft, coloured blobs that keep what a mesh flattens, such as fuzz, sheen and soft edges, much like
+the 3D captures of current phone apps. [Brush](https://github.com/ArthurBrussee/brush) (Apache-2.0)
+trains them on any GPU through WebGPU (Vulkan, Metal or DirectX 12: NVIDIA, AMD, Intel or Apple),
+from the photos cut out by the outlines, so the splats keep to the object. splat-transform then
+moves them into the model's frame and compresses them to SPZ, and the web app shows a
+**Photoreal** button on the object page. It is optional: without Brush, Node.js or the viewer's
+`node_modules`, the job log says so and the model is published as before.
+
+1. Download Brush's release for your system from [its releases](https://github.com/ArthurBrussee/brush/releases)
+   and unzip it outside the repository, for example to `%USERPROFILE%\.bbpa3mv\tools\brush-0.3.0`.
+2. Run `npm ci` in `viewer/`: it brings splat-transform, which the worker runs with Node.js.
+3. Add `BRUSH_BIN=<that folder>/brush_app.exe` to `backend/.env` and restart the API.
+
+`SPLAT_STEPS` (default 15 000) and `SPLAT_RESOLUTION` (the longest photo side used, default
+1280 px) trade time for detail. On a GTX 1050 Ti, 15 000 steps took 25 minutes for 139 photos of a
+plush toy and gave 20 thousand splats in 0.5 MB. The model can be viewed while the splats train;
+the next job waits for them, since the worker runs one job at a time.
 
 ## HTTPS and production settings
 

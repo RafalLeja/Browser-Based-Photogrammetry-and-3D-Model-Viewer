@@ -4,23 +4,39 @@ Turns a folder of photos into a web-ready 3D model.
 
 1. **Reconstruction** (`photogrammetry.py`, `cli.py`): COLMAP through pycolmap: feature
    extraction, exhaustive matching, incremental mapping, undistortion, PatchMatch stereo,
-   stereo fusion and Poisson meshing. Needs an NVIDIA GPU with CUDA. Progress and stage times
-   are saved in `status.json`, so an interrupted run resumes.
+   stereo fusion and Poisson meshing. Runs on any computer: PatchMatch needs CUDA (pycolmap's
+   own, or COLMAP's program, see `cuda.py`); without it, `depth.py` estimates depth in each photo
+   with Depth Anything V2 and fits it to the sparse points, and fusion and meshing follow as
+   usual. `vision.py` outlines the object in every photo (BiRefNet), so fusion leaves out the
+   floor and the room, and the Poisson depth follows the noise of the fused points
+   (`postprocess.poisson_depth`). Progress and stage times are saved in `status.json`, so an
+   interrupted run resumes.
 2. **Post-processing** (`postprocess.py`): turns the raw Poisson mesh upright using the camera
    poses, stands it on the ground, crops it to the object around the point the cameras looked
-   at, drops floating fragments, scales it to true size from a known height, reduces it to a
+   at (skipped when the outlines in the dense folder already masked the room: a crop of half
+   the cameras' distance cut off a plush toy's outstretched paws), drops floating fragments, scales it to true size from a known height, reduces it to a
    triangle budget and writes a GLB with normals, plus a JSON manifest. With `--workspace`
    (COLMAP's dense folder) and COLMAP's program (`COLMAP_BIN` or `colmap` on the PATH), it
    simplifies by quadric edge collapse and paints a photo texture with `colmap mesh_texturer`;
-   otherwise, or if that fails, it keeps vertex colours.
+   otherwise, or if that fails, it keeps vertex colours. The manifest's `frame` maps COLMAP's
+   coordinates to the model's.
+3. **Photoreal view** (`splats.py`, optional): Gaussian splats trained by Brush (`BRUSH_BIN`) on
+   any GPU from the outlined photos, moved into the model's frame, cropped and compressed to SPZ
+   by splat-transform (from `viewer/node_modules`).
+
+The AI models (BiRefNet lite, MIT; Depth Anything V2 Small, Apache-2.0; ONNX, 320 MB together)
+download on first use to `~/.bbpa3mv/models` (`VITRINE_MODELS_DIR`) and are checked by SHA-256.
+They run with ONNX Runtime, on the CPU unless a GPU build of it is installed.
 
 ## Use
 
 ```bash
 uv sync
-uv run python cli.py --input photos/ --output raw.ply            # reconstruction (GPU)
+uv run python cli.py --input photos/ --output raw.ply            # reconstruction (GPU or CPU)
 uv run python -m photogrammetry_lib.postprocess raw.ply model.glb \
-    --sparse ~/.bbpa3mv/storage/<hash>/sparse --height-mm 245 --json
+    --sparse ~/.bbpa3mv/storage/<hash>/sparse --height-mm 245 --json | tail -n 1 > manifest.json
+uv run python -m photogrammetry_lib.splats ~/.bbpa3mv/storage/<hash>/dense manifest.json \
+    splats.spz --splat-transform ../viewer/node_modules/@playcanvas/splat-transform/bin/cli.mjs
 ```
 
 Post-processing options: `--up X Y Z` (instead of `--sparse`), `--crop X Z RADIUS` (manual crop
@@ -37,7 +53,7 @@ node ../viewer/scripts/optimize-glb.mjs eagle-crop.glb ../samples/models/eagle-w
 ```
 
 `import photogrammetry_lib` does not load pycolmap; only the reconstruction step does, so the
-post-processing and storage helpers also work on machines without CUDA.
+post-processing and storage helpers also load where pycolmap cannot.
 
 ## Test
 
