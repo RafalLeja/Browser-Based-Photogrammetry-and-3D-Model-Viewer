@@ -46,7 +46,8 @@ class PhotogrammetryModel:
         self.output_file = output_file
         self.sparse_dir = self.output_dir / "sparse"
         self.dense_dir = self.output_dir / "dense"
-        self.meshed_glb_path = self.dense_dir / "textured" / "mesh.glb"
+        self.textured_dir = self.dense_dir / "textured"
+        self.meshed_glb_path = self.textured_dir / "mesh.glb"
         self.simplified_mesh_path = self.dense_dir / "meshed-poisson-simplified.ply"
         self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
         self.times = {}
@@ -189,26 +190,22 @@ class PhotogrammetryModel:
         )
 
     def simplify_mesh(self):
-        # options = pycolmap.MeshSimplificationOptions()
-        # options.target_face_ratio = 0.25
+        options = pycolmap.MeshSimplificationOptions()
+        options.target_face_ratio = 0.25
 
-        pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path)
+        pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path, options=options)
 
     def texture_mesh(self):
-        # No bindings for pycolmap texture mapping, so we use cli for now
+        # No bindings for pycolmap texture mapping, so we use the CLI for now
         subprocess.run([
-            "colmap",
-            "mesh_texturer",
-            "--input_path",
-            str(self.simplified_mesh_path),
-            "--output_path",
-            str(self.dense_dir / "textured"),
-            "--workspace_path",
-            str(self.dense_dir),
-        ]).check_returncode()
+            "colmap", "mesh_texturer",
+            "--input_path", str(self.simplified_mesh_path),
+            "--output_path", str(self.textured_dir),
+            "--workspace_path", str(self.dense_dir),
+        ], check=True)
 
     def bake_texture(self):
-        bake_texture(self.dense_dir / "textured")
+        bake_texture(self.textured_dir)
 
     def export_sparse_model(self):
         if self.output_file is None:
