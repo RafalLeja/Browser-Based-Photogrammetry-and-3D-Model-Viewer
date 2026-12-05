@@ -72,15 +72,25 @@ sequenceDiagram
 
 `photogrammetry_lib.cuda` decides where depth comes from: pycolmap's own CUDA (Linux wheels), or
 else the `colmap` program of COLMAP's CUDA release (`COLMAP_BIN`), which then runs the GPU steps.
-Without either, `photogrammetry_lib.depth` takes the place of patch match: Depth Anything V2
+Without either, `photogrammetry_lib.depth` takes the place of patch match: Depth Anything 3
 estimates relative depth in each undistorted photo, a robust fit to the sparse points seen in
 that photo turns it into metric depth, and the maps are written in COLMAP's own format, so the
 same stereo fusion and Poisson meshing follow. Only where pycolmap cannot load at all does the
 worker run `run_demo` instead of `run_colmap`: the same stages with short pauses, then the sample
 scan is published with `is_demo = true`, which the UI labels everywhere.
 
-Before fusion, `photogrammetry_lib.vision` outlines the object in every photo with BiRefNet (on a
-GPU machine while patch match runs). Fusion skips the masked pixels, so the floor and the room
+Before patch match, `photogrammetry_lib.views` keeps only the sharpest of the photos taken from
+about the same spot (within 4° and 15 % of the distance to the object, whose centre is where the
+cameras' axes meet), and `photogrammetry_lib.vision` outlines the object in those with BiRefNet.
+The photos stay whole, at 1200 px: cropped to the object at full size, a plush toy's fur looked
+different from every side and patch match measured 2 % of the toy, against 44 % at the whole
+photo's scale. Patch match runs lighter than COLMAP's defaults (window step 2, 10 samples), which
+measured as much in 37 % of the time, and keeps its geometric consistency pass. Small gaps it leaves beside measured depth (within 2 % of the photo's size),
+`photogrammetry_lib.depth` fills from Depth Anything 3: a robust fit to the measured depth over the
+whole photo, then a smooth correction of the ratio between the two, solved on a coarse grid, so the
+filled depth meets the measured depth at the gap's edge. Larger holes stay for Poisson to close:
+filled from a single photo's estimate, they made a smooth guess of a plush toy's shape and lost
+its face. The job log says how much of the object was measured and how much estimated. Fusion skips the masked pixels, so the floor and the room
 stay out of the cloud; post-processing then finds the floor in COLMAP's sparse points instead,
 to stand the model upright. Poisson meshing then picks its octree depth from the cloud's noise: cells
 about twelve times the scatter of the points around their local plane. Finer cells turn that
@@ -88,7 +98,7 @@ scatter into lumps; coarser ones lose detail.
 
 After the mesh is published, `photogrammetry_lib.splats` trains Gaussian splats with Brush on the
 same cameras, from the photos cut out by the outlines (transparency teaches the splats where the
-object ends). splat-transform moves them into the model's frame, using the `frame` that
+object ends), starting from the fused cloud rather than the sparse points. splat-transform moves them into the model's frame, using the `frame` that
 `postprocess` writes to the manifest (`model = scale · R · colmap + translation`), crops them to
 the model's box and compresses them to SPZ. The web app shows a **Photoreal** button when an object
 has them; Spark draws them in a second canvas over the mesh viewer, starting from its camera.

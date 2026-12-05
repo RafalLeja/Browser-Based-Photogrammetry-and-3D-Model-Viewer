@@ -21,9 +21,9 @@ depends on the machine:
 
 | Machine | Depth from |
 |---|---|
-| Any computer, no NVIDIA GPU (the default API image, a laptop, a Mac) | Depth Anything V2 estimates depth in each photo on the CPU; a robust fit to COLMAP's sparse points makes it metric, and COLMAP fuses it. Slower, and surfaces come out a little softer than measured stereo |
-| Linux with an NVIDIA GPU | COLMAP's patch match stereo, through pycolmap's CUDA build (`pycolmap-cuda12`) |
-| Windows with an NVIDIA GPU | COLMAP's patch match stereo, through COLMAP's own CUDA program (`COLMAP_BIN`, below) |
+| Any computer, no NVIDIA GPU (the default API image, a laptop, a Mac) | Depth Anything 3 estimates depth in each photo (on any DirectX 12 GPU on Windows, else on the CPU); a robust fit to COLMAP's sparse points makes it metric, and COLMAP fuses it. Slower, and surfaces come out a little softer than measured stereo |
+| Linux with an NVIDIA GPU | COLMAP's patch match stereo, through pycolmap's CUDA build (`pycolmap-cuda12`), with small gaps filled by Depth Anything 3 |
+| Windows with an NVIDIA GPU | COLMAP's patch match stereo, through COLMAP's own CUDA program (`COLMAP_BIN`, below), with small gaps filled by Depth Anything 3 |
 
 The API log names the choice on start, for example `Reconstruction pipeline: colmap (pycolmap on
 the CPU, with depth from Depth Anything (no CUDA build of COLMAP was found))`. The demo pipeline
@@ -32,11 +32,12 @@ runs only where pycolmap cannot load at all, or with `PIPELINE=demo`.
 The first reconstruction downloads two ONNX models into `~/.bbpa3mv/models` (set
 `VITRINE_MODELS_DIR` to move them; the API image keeps them in its storage volume), each pinned to
 a revision and checked by SHA-256: BiRefNet lite (MIT, 224 MB), which outlines the object in every
-photo so that the floor and the room stay out of the model, and Depth Anything V2 Small
-(Apache-2.0, 99 MB). ONNX Runtime runs them on the CPU. On a 4-core laptop CPU (an i5-8300H)
-outlining takes about 10 seconds per photo and depth about 3 seconds per photo, and fusing the
-depth maps about a minute. On a GPU machine the outlines run while the GPU matches, so they add
-little time.
+photo so that the floor and the room stay out of the model, and Depth Anything 3 Mono Large with
+int8 weights (Apache-2.0, 431 MB). ONNX Runtime runs them on the CPU, and on Windows its DirectML
+build runs them on any DirectX 12 GPU. On a 4-core laptop CPU (an i5-8300H) outlining takes about
+10 seconds per photo and depth about 4 seconds per photo (about 1 second on a GTX 1050 Ti through
+DirectML), and fusing the depth maps about a minute. BiRefNet needs more than the 1050 Ti's 4 GB,
+so there the outlines fall back to the CPU, before patch match.
 
 ### In Docker with an NVIDIA GPU
 
@@ -63,8 +64,14 @@ own program instead; every other step stays in pycolmap on the CPU.
 4. Add `COLMAP_BIN=<that folder>/bin/colmap.exe` to `backend/.env` and restart the API. Its log then
    says `Reconstruction pipeline: colmap (COLMAP with CUDA (…))`.
 
-Dense matching is capped at 1200 px per photo to keep GPU memory use low; on a GTX 1050 Ti (4 GB)
-it takes about 10 seconds per photo with COLMAP 4.0.4. Feature extraction runs on the CPU, because
+Dense matching runs on whole photos scaled to 1200 px, with a window step of 2 and 10 samples
+instead of COLMAP's 1 and 15: on 25 photos of a plush toy it measured as much of the toy (44
+against 43%) in 37% of the time. On Jake (144 photos, 105 kept by view selection) dense
+matching took 49 minutes against 80 before: patch match measured 34% of the toy, Depth
+Anything filled 57% more in small gaps beside it, and fusion kept 304 000 points (331 000
+before). From the cloud's noise Poisson picks depth 7 against 8: a smoother mesh with half the
+triangles.
+Feature extraction runs on the CPU, because
 the affine-covariant SIFT that places photos taken far apart has no GPU version (about 30 seconds
 for 20 photos); matching runs on the GPU.
 
@@ -84,9 +91,10 @@ moves them into the model's frame and compresses them to SPZ, and the web app sh
 2. Run `npm ci` in `viewer/`: it brings splat-transform, which the worker runs with Node.js.
 3. Add `BRUSH_BIN=<that folder>/brush_app.exe` to `backend/.env` and restart the API.
 
-`SPLAT_STEPS` (default 15 000) and `SPLAT_RESOLUTION` (the longest photo side used, default
-1280 px) trade time for detail. On a GTX 1050 Ti, 15 000 steps took 25 minutes for 139 photos of a
-plush toy and gave 20 thousand splats in 0.5 MB. The model can be viewed while the splats train;
+`SPLAT_STEPS` (default 5000 from the fused cloud, 15 000 when there is none) and `SPLAT_RESOLUTION`
+(the longest photo side used, default 1280 px) trade time for detail. On a GTX 1050 Ti, for 41
+photos of a gnarled tree trunk, 5000 steps from the fused cloud took 19 minutes and were sharper on
+held-out photos than 15 000 steps from the sparse points, which took 35. The model can be viewed while the splats train;
 the next job waits for them, since the worker runs one job at a time.
 
 ## HTTPS and production settings
