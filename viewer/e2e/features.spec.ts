@@ -129,6 +129,10 @@ test('deleting a note during the guided tour ends the tour and keeps the page', 
   }
   await page.goto(`/objects/${id}`);
   await waitForModel(page);
+  // The first visit captures a cover and a turntable in one long task on software WebGL, which holds up the tour's timer.
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/v1/objects/${id}`)).json()).turntable_url, { timeout: 30_000 })
+    .toBeTruthy();
   await page.getByRole('tab', { name: /Notes/ }).click();
   await page.getByRole('button', { name: 'Tour' }).click();
   await expect(page.locator('.list-item[data-active]')).toHaveAttribute('data-id', String(ids[1]), { timeout: 10_000 });
