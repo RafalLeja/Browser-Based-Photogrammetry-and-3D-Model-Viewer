@@ -1,78 +1,206 @@
-import { Link } from 'react-router-dom';
-import { MODELS_LIST } from '../data/models';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { api, type ObjectQuery } from '../api';
+import { useAuth } from '../auth';
+import { Icon } from '../components/icon';
+import { ObjectCard } from '../components/object-card';
+import { EmptyState, ErrorState, useAsync, useDocumentTitle } from '../components/ui';
+
+const PAGE_SIZE = 24;
+const SORTS: { value: NonNullable<ObjectQuery['sort']>; label: string }[] = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'title', label: 'Title A–Z' },
+];
+const STATUSES: { value: NonNullable<ObjectQuery['status']>; label: string }[] = [
+  { value: 'ready', label: 'Published' },
+  { value: 'processing', label: 'Processing' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'all', label: 'All' },
+];
+
+function SkeletonGrid() {
+  return (
+    <div className="grid" aria-hidden="true">
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} className="card">
+          <div className="skeleton" style={{ aspectRatio: '4 / 3', borderRadius: 18 }} />
+          <div className="skeleton" style={{ height: 18, width: '60%' }} />
+          <div className="skeleton" style={{ height: 14, width: '40%' }} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Gallery() {
+  useDocumentTitle('Collection');
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const tag = params.get('tag') ?? '';
+  const sort = (params.get('sort') as ObjectQuery['sort']) ?? 'newest';
+  const status = (params.get('status') as ObjectQuery['status']) ?? 'ready';
+  const page = Math.max(1, Math.trunc(Number(params.get('page')))) || 1; // a hand-edited ?page=-1 or 1.5 made the API refuse
+  const [draft, setDraft] = useState(q);
+  const pushed = useRef(q);
+
+  // Typing updates the URL after a short pause, so results are shareable and the back button works.
+  useEffect(() => {
+    if (draft === q) return;
+    const id = setTimeout(() => {
+      pushed.current = draft;
+      update({ q: draft, page: '' });
+    }, 250);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
+
+  // Back, forward or a link changed the search: the box follows. Our own updates are skipped, so
+  // letters typed meanwhile are not overwritten.
+  useEffect(() => {
+    if (q !== pushed.current) {
+      pushed.current = q;
+      setDraft(q);
+    }
+  }, [q]);
+
+  function update(changes: Record<string, string>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+
+  const results = useAsync(
+    () => api.objects({ q, tag, sort, status: user ? status : 'ready', page, page_size: PAGE_SIZE }),
+    [q, tag, sort, status, page, user?.id],
+  );
+  const tags = useAsync(() => api.tags(), []);
+  const pages = results.data ? Math.max(1, Math.ceil(results.data.total / PAGE_SIZE)) : 1;
+
   return (
-    <>
-      <section className="hero">
-        <p className="subtitle">OPEN DIGITAL COLLECTION</p>
-        <h1 className="main-title">Objects, preserved in three dimensions.</h1>
-        <p className="description">
-          Explore high-resolution models from the collection. Rotate, inspect, and discover each object from every angle.
-        </p>
-      </section>
-
-      <section className="filters-section">
-        <div className="search-box">
-          <label>SEARCH COLLECTION</label>
-          <div className="input-wrapper">
-            <input type="text" placeholder="Search by title, type, or period" />
+    <div className="page">
+      <div className="container">
+        <header className="page-head page-head-split">
+          <div>
+            <p className="eyebrow">The collection</p>
+            <h1 className="page-title">Every object, from every angle.</h1>
+            <p className="page-lede">Turn each record in 3D, measure it and read the notes curators pinned to it.</p>
           </div>
+          <div className="row">
+            <Link to="/compare" className="btn btn-sm btn-ghost">
+              <Icon name="columns" /> Compare
+            </Link>
+            <Link to="/kiosk" className="btn btn-sm btn-ghost">
+              <Icon name="monitor" /> Kiosk mode
+            </Link>
+          </div>
+        </header>
+
+        <div className="toolbar">
+          <label className="search">
+            <span className="visually-hidden">Search the collection</span>
+            <Icon name="search" />
+            <input
+              className="input"
+              type="search"
+              placeholder="Search by title, accession number, maker or tag"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </label>
+          <label className="row">
+            <span className="visually-hidden">Sort by</span>
+            <select className="select" value={sort} onChange={(event) => update({ sort: event.target.value, page: '' })}>
+              {SORTS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
-        <div className="sort-box">
-          <label>SORT BY</label>
-          <select>
-            <option>Newest added</option>
-          </select>
+        <div className="chips" role="group" aria-label="Filter by tag">
+          <button type="button" className="chip" aria-pressed={!tag} onClick={() => update({ tag: '', page: '' })}>
+            All
+          </button>
+          {(tags.data ?? []).map(({ tag: name, count }) => (
+            <button key={name} type="button" className="chip" aria-pressed={tag === name} onClick={() => update({ tag: tag === name ? '' : name, page: '' })}>
+              {name} <span className="count">{count}</span>
+            </button>
+          ))}
         </div>
-      </section>
 
-      <div className="grid-header">
-        <span className="item-count">{MODELS_LIST.length} objects</span>
-        <span className="view-mode">Interactive 3D records</span>
-      </div>
+        {user ? (
+          <div className="segmented" role="group" aria-label="Status" style={{ marginTop: 16 }}>
+            {STATUSES.map((option) => (
+              <button key={option.value} type="button" aria-pressed={status === option.value} onClick={() => update({ status: option.value === 'ready' ? '' : option.value, page: '' })}>
+                {option.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
-      <section className="items-grid">
-        {MODELS_LIST.map((item) => (
-          <Link
-            to={`/viewer?model=${encodeURIComponent(item.id)}`}
-            key={item.id}
-            style={{ textDecoration: 'none', color: 'inherit' }}
+        <p className="result-count" aria-live="polite">
+          {results.data ? `${results.data.total} ${results.data.total === 1 ? 'object' : 'objects'}` : ' '}
+        </p>
+
+        {results.error ? (
+          <ErrorState error={results.error} onRetry={results.reload} />
+        ) : !results.data ? (
+          <SkeletonGrid />
+        ) : results.data.items.length === 0 ? (
+          <EmptyState
+            icon="search"
+            title={q || tag ? 'No matches' : 'Nothing here yet'}
+            action={
+              q || tag ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setDraft('');
+                    update({ q: '', tag: '', page: '' });
+                  }}
+                >
+                  Clear filters
+                </button>
+              ) : user ? (
+                <Link to="/create" className="btn">
+                  New scan
+                </Link>
+              ) : undefined
+            }
           >
-            <div className="card">
-              <div className="card-image-placeholder" style={{ position: 'relative', overflow: 'hidden' }}>
-                {item.thumbnail && (
-                  <img
-                    src={item.thumbnail}
-                    alt={item.title}
-                    loading="lazy"
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                      display: 'block',
-                    }}
-                  />
-                )}
-
-                <div className="tags" style={{ position: 'absolute', top: '12px', left: '12px', zIndex: 1 }}>
-                  {item.tags.map((tag) => (
-                    <span key={tag} className="tag">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div className="card-info">
-                <h3 className="card-title">{item.title}</h3>
-                <p className="card-date">{item.date}</p>
-              </div>
+            {q || tag ? 'Try a different word or tag.' : 'Published objects will appear here.'}
+          </EmptyState>
+        ) : (
+          <>
+            <div className="grid">
+              {results.data.items.map((object) => (
+                <ObjectCard key={object.id} object={object} />
+              ))}
             </div>
-          </Link>
-        ))}
-      </section>
-    </>
+            {pages > 1 ? (
+              <nav className="row" aria-label="Pages" style={{ justifyContent: 'center', marginTop: 40 }}>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={page <= 1} onClick={() => update({ page: String(page - 1) })}>
+                  <Icon name="chevronLeft" /> Previous
+                </button>
+                <span className="muted" style={{ fontSize: 14 }}>
+                  Page {page} of {pages}
+                </span>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={page >= pages} onClick={() => update({ page: String(page + 1) })}>
+                  Next <Icon name="chevronRight" />
+                </button>
+              </nav>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
   );
 }

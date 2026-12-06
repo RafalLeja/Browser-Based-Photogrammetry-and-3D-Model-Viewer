@@ -1,64 +1,94 @@
-import { useState } from 'react';
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { useEffect } from 'react';
+import { AuthProvider, RequireCurator } from './auth';
+import { Shell } from './components/layout';
+import { CommandPalette } from './components/palette';
+import { ToastProvider } from './components/ui';
+import { ComparePage } from './pages/compare';
+import { Dashboard } from './pages/dashboard';
 import { Gallery } from './pages/gallery';
-import { Login } from './pages/login';
+import { Guide } from './pages/guide';
+import { Home } from './pages/home';
+import { JobPage, JobsPage } from './pages/jobs';
+import { Kiosk } from './pages/kiosk';
+import { Embed, Login, NotFound } from './pages/misc';
+import { ConditionReport } from './pages/report';
 import { Upload } from './pages/upload';
 import { ViewerPage } from './pages/viewerpage';
-import './app.css';
-import type { User } from './types/user';
+import './styles.css';
 
+/** A new page starts at the top, as people expect from a normal website. */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0); // Braces matter: scrollTo returns a Promise in current Chrome, and an effect may only return a cleanup function.
+  }, [pathname]);
+  return null;
+}
 
+/** A fresh object page per object, so nothing (a draft note, a tour, the tab) carries over to the next. */
+function ObjectRoute() {
+  const { id } = useParams();
+  return <ViewerPage key={id} />;
+}
 
-function App() {
-  const [user, setUser] = useState<User | null>(null);
-
-  const handleLogout = () => {
-    setUser(null);
-  };
-
+export default function App() {
   return (
     <BrowserRouter>
-      <div className="app-container">
-        <header className="header">
-          <div className="logo">
-            <span className="icon-placeholder">⬡</span> Browser-Based Photogrammetry and 3D Model Viewer
-          </div>
-
-          <nav className="navigation">
-            <Link to="/" className="nav-btn">Gallery</Link>
-            {user && <Link to="/upload" className="nav-btn">Upload / Status</Link>}
-          </nav>
-
-          <div className="user-profile">
-            {user ? (
-              <>
-                <div className="user-info">
-                  <span className="user-name">{user.name}</span>
-                  <span className="user-role">{user.role}</span>
-                </div>
-                <div className="avatar" title="Click to logout" onClick={handleLogout}>
-                  {user.initials}
-                </div>
-              </>
-            ) : (
-              <Link to="/login" className="nav-btn login-btn">
-                Log In
-              </Link>
-            )}
-          </div>
-        </header>
-
-        <main>
+      <AuthProvider>
+        <ToastProvider>
+          <ScrollToTop />
+          <CommandPalette />
           <Routes>
-            <Route path="/" element={<Gallery />} />
-            <Route path="/login" element={<Login onLogin={setUser} />} />
-            <Route path="/upload" element={<Upload />} />
-            <Route path="/viewer" element={<ViewerPage />} />
+            <Route path="/embed/:id" element={<Embed />} />
+            <Route path="/kiosk" element={<Kiosk />} />
+            <Route path="/objects/:id/report" element={<ConditionReport />} />
+            <Route element={<Shell footer={false} />}>
+              <Route path="/objects/:id" element={<ObjectRoute />} />
+              <Route path="/compare" element={<ComparePage />} />
+            </Route>
+            <Route element={<Shell />}>
+              <Route path="/" element={<Home />} />
+              <Route path="/collection" element={<Gallery />} />
+              <Route path="/guide" element={<Guide />} />
+              <Route path="/login" element={<Login />} />
+              <Route
+                path="/create"
+                element={
+                  <RequireCurator>
+                    <Upload />
+                  </RequireCurator>
+                }
+              />
+              <Route
+                path="/dashboard"
+                element={
+                  <RequireCurator>
+                    <Dashboard />
+                  </RequireCurator>
+                }
+              />
+              <Route
+                path="/jobs"
+                element={
+                  <RequireCurator>
+                    <JobsPage />
+                  </RequireCurator>
+                }
+              />
+              <Route
+                path="/jobs/:id"
+                element={
+                  <RequireCurator>
+                    <JobPage />
+                  </RequireCurator>
+                }
+              />
+              <Route path="*" element={<NotFound />} />
+            </Route>
           </Routes>
-        </main>
-      </div>
+        </ToastProvider>
+      </AuthProvider>
     </BrowserRouter>
   );
 }
-
-export default App;

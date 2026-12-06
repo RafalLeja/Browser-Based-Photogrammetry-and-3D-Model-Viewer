@@ -1,15 +1,20 @@
 [project]
 name = "photogrammetry-lib"
 version = "0.1.0"
-description = "Add your description here"
+description = "Photos to 3D: COLMAP reconstruction and web-ready mesh post-processing"
 readme = "README.md"
 authors = [
     { email = "rafal@leja.org.pl" }
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "pycolmap-cuda12>=4.2.1",
-    "trimesh>=5.2.2",
+    "numpy>=2.3",
+    "onnxruntime>=1.32; sys_platform != 'win32'",  # the object outlines and depth (vision.py, depth.py)
+    # The same on Windows, plus DirectML: any DirectX 12 GPU (NVIDIA, AMD, Intel), no CUDA needed.
+    "onnxruntime-directml>=1.24.4; sys_platform == 'win32'",
+    "plyfile>=1.1",
+    "pycolmap>=4.2.1",
+    "scipy>=1.16",
 ]
 
 [build-system]

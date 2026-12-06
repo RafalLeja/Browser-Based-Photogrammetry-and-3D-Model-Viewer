@@ -1,326 +1,391 @@
-import React, { useState, useRef } from 'react';
-import './upload.css';
-import { Link, Routes } from 'react-router';
+// New scan: pick or drop photos (or a zip), check them in the browser, upload with progress,
+// then follow the reconstruction on the job page.
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { api, uploadPhotos } from '../api';
+import { Icon } from '../components/icon';
+import { Notice, useAsync, useDocumentTitle } from '../components/ui';
+import { formatBytes } from '../lib/format';
+import { ISSUE_LABELS, assessPhotos, checkPhoto, type PhotoIssue, type PhotoMeasure } from '../lib/photo-quality';
+import { DEFAULT_LIMITS, coverageLevel, isZip, readyToUpload, selectPhotos } from '../lib/photos';
+import { isVideo, videoFrames } from '../lib/video-frames';
 
-interface PipelineJob {
-  id: string;
-  objectName: string;
-  folderName: string;
-  photoCount: number;
-  step: string;
-  stepLabel: string;
-  progress: number;
-  createdAt: string;
-  errorMessage?: string;
-}
+const PREVIEW_LIMIT = 48;
 
-interface SSEPayload {
-  step: string;
-  label?: string;
-  progress?: number;
-  error?: string;
+const COVERAGE: Record<number, { label: string; color: string }> = {
+  0: { label: 'Not enough photos yet', color: 'var(--danger)' },
+  1: { label: 'Workable: 20 or more photos give a fuller model', color: 'var(--warning)' },
+  2: { label: 'Good coverage', color: 'var(--success)' },
+  3: { label: 'Great coverage', color: 'var(--success)' },
+};
+
+function Preview({ file, issues, onRemove }: { file: File; issues?: PhotoIssue[]; onRemove: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (isZip(file)) return;
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  return (
+    <div className="thumb">
+      {url ? <img src={url} alt="" loading="lazy" decoding="async" /> : <div className="thumb-file">{file.name}</div>}
+      {issues?.length ? (
+        <span className="thumb-flag" title={issues.map((issue) => ISSUE_LABELS[issue]).join(', ')}>
+          {ISSUE_LABELS[issues[0]]}
+          {issues.length > 1 ? ` +${issues.length - 1}` : ''}
+        </span>
+      ) : null}
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+        <Icon name="x" />
+      </button>
+    </div>
+  );
 }
 
 export function Upload() {
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [folderName, setFolderName] = useState<string>('');
-  const [objectName, setObjectName] = useState<string>('');
-  const [jobs, setJobs] = useState<PipelineJob[]>([]);
-  const [filter, setFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
-  const [isUploading, setIsUploading] = useState(false);
+  useDocumentTitle('New scan');
+  const navigate = useNavigate();
+  const pipeline = useAsync(() => api.pipeline(), []);
+  const limits = pipeline.data?.limits ?? DEFAULT_LIMITS;
+  const [files, setFiles] = useState<File[]>([]);
+  const [rejected, setRejected] = useState<{ name: string; reason: string }[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const [measures, setMeasures] = useState<Map<File, PhotoMeasure | null>>(new Map());
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<(() => void) | null>(null);
+  const [extracting, setExtracting] = useState<string | null>(null);
+  const extractRef = useRef<AbortController | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selection = useMemo(() => selectPhotos([], files, limits), [files, limits]);
+  const ready = readyToUpload(selection, limits);
+  const level = coverageLevel(selection.photoCount + (selection.zipCount ? 30 : 0));
 
-  const handleFolderSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
+  // Leaving the page cancels an upload or a video read in flight.
+  useEffect(
+    () => () => {
+      abortRef.current?.();
+      extractRef.current?.abort();
+    },
+    [],
+  );
 
-    const allFiles = Array.from(e.target.files);
-
-    const imageFiles = allFiles.filter((file) =>
-      file.type.startsWith('image/') || /\.(jpg|jpeg|png|tif|tiff)$/i.test(file.name)
-    );
-
-    if (imageFiles.length > 0) {
-      const relativePath = imageFiles[0].webkitRelativePath;
-      const extractedFolder = relativePath ? relativePath.split('/')[0] : 'Selected Folder';
-
-      setFolderName(extractedFolder);
-      setSelectedFiles(imageFiles);
-
-      if (!objectName) {
-        setObjectName(extractedFolder);
+  // Every new photo is checked in the background, two at a time; decoding happens off the main thread.
+  useEffect(() => {
+    const queue = files.filter((file) => !isZip(file) && !measures.has(file));
+    if (queue.length === 0) return;
+    let cancelled = false;
+    const worker = async () => {
+      for (let file = queue.shift(); file && !cancelled; file = queue.shift()) {
+        const measure = await checkPhoto(file).catch(() => null);
+        if (!cancelled) setMeasures((current) => new Map(current).set(file, measure));
       }
-    }
-  };
-
-
-  const createInitialJob = (
-    objectNameInput: string,
-    folderName: string,
-    photoCount: number
-  ): PipelineJob => {
-    const jobId = `JOB #${Math.floor(100 + Math.random() * 900)}`;
-    const resolvedName = objectNameInput.trim() || folderName || 'Untitled Object';
-
-    return {
-      id: jobId,
-      objectName: resolvedName,
-      folderName,
-      photoCount,
-      step: 'INIT',
-      stepLabel: 'Starting...',
-      progress: 0,
-      createdAt: 'just now',
     };
-  };
+    void Promise.all([worker(), worker()]);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-run for new files only; measures grows as results arrive
+  }, [files]);
 
-  const buildPipelineFormData = (objectName: string, files: File[]): FormData => {
-    const formData = new FormData();
-    formData.append('object_name', objectName);
-    files.forEach((file) => {
-      formData.append('files', file, file.name);
-    });
-    return formData;
-  };
+  const photos = files.filter((file) => !isZip(file));
+  const measured = photos.filter((file) => measures.get(file));
+  const issueList = assessPhotos(measured.map((file) => measures.get(file)!));
+  const issues = new Map(measured.map((file, index) => [file, issueList[index]]));
+  const flagged = measured.filter((file) => issues.get(file)!.length > 0);
+  // Low resolution alone only warns: removing it would empty a whole set of small video frames.
+  const removable = flagged.filter((file) => issues.get(file)!.some((issue) => issue !== 'small'));
+  const checking = photos.filter((file) => !measures.has(file)).length;
+  const issueCounts = (Object.keys(ISSUE_LABELS) as PhotoIssue[])
+    .map((issue) => [issue, issueList.filter((list) => list.includes(issue)).length] as const)
+    .filter(([, count]) => count > 0);
+  const shown = onlyFlagged ? files.filter((file) => issues.get(file)?.length) : files;
 
-  const parseSSELine = (line: string): SSEPayload | null => {
-    if (!line.startsWith('data: ')) return null;
+  function add(incoming: File[]) {
+    const videos = incoming.filter(isVideo);
+    const next = selectPhotos(files, incoming.filter((file) => !isVideo(file)), limits);
+    const busy = extractRef.current !== null;
+    setFiles(next.accepted);
+    setRejected([
+      ...next.rejected.map(({ file, reason }) => ({ name: file.name, reason })),
+      ...(busy ? videos.map((file) => ({ name: file.name, reason: 'Add it again once the video before it has been read.' })) : []),
+    ]);
+    setError('');
+    if (videos.length && !busy) void extract(videos);
+  }
 
-    const rawData = line.replace('data: ', '').trim();
-    if (!rawData) return null;
-
-    try {
-      return JSON.parse(rawData) as SSEPayload;
-    } catch {
-      return { step: rawData, label: rawData };
-    }
-  };
-
-
-  const streamPipelineStatus = async (
-    body: ReadableStream<Uint8Array>,
-    jobId: string,
-    onStatusUpdate: (jobId: string, payload: SSEPayload) => void
-  ) => {
-    const reader = body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        const parsed = parseSSELine(line.trim());
-        if (parsed) {
-          onStatusUpdate(jobId, parsed);
-        }
+  /** Turns each video into its sharpest frames, which then join the photos like any others. */
+  async function extract(videos: File[]) {
+    const controller = new AbortController();
+    extractRef.current = controller;
+    for (const video of videos) {
+      setExtracting(video.name);
+      try {
+        const frames = await videoFrames(video, (done, total) => setExtracting(`${video.name} · ${done} of ${total}`), controller.signal);
+        setFiles((current) => selectPhotos(current, frames, limits).accepted);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setRejected((list) => [...list, { name: video.name, reason: err instanceof Error ? err.message : String(err) }]);
       }
     }
-  };
+    extractRef.current = null;
+    setExtracting(null);
+  }
 
-  const resetForm = () => {
-    setSelectedFiles([]);
-    setFolderName('');
-    setObjectName('');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
+  function onDrop(event: DragEvent) {
+    event.preventDefault();
+    setDragging(false);
+    add([...event.dataTransfer.files]);
+  }
 
-
-  const handleStartPipeline = async () => {
-    if (selectedFiles.length === 0) return;
-
-    setIsUploading(true);
-
-    const newJob = createInitialJob(objectName, folderName, selectedFiles.length);
-    const formData = buildPipelineFormData(newJob.objectName, selectedFiles);
-
-    setJobs((prev) => [newJob, ...prev]);
-    resetForm();
-
-    try {
-      const response = await fetch('http://localhost:8000/api/pipeline/start', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`Server error: ${response.statusText}`);
-      }
-
-      await streamPipelineStatus(response.body, newJob.id, updateJobStatus);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Pipeline connection failed';
-      updateJobStatus(newJob.id, { step: 'ERROR', label: 'Failed', progress: 0, error: message });
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const updateJobStatus = (jobId: string, payload: SSEPayload) => {
-    setJobs((previousJobs) =>
-      previousJobs.map((job) => {
-        if (job.id !== jobId) return job;
-
-        return {
-          ...job,
-          step: payload.step,
-          stepLabel: payload.label ?? payload.step,
-          progress: payload.progress ?? job.progress,
-          errorMessage: payload.error,
-        };
-      })
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready.ok) return;
+    const data = new FormData(event.currentTarget);
+    const height = Number(data.get('height'));
+    setError('');
+    setProgress(0);
+    const upload = uploadPhotos(
+      {
+        title: String(data.get('title') ?? ''),
+        description: String(data.get('description') ?? ''),
+        tags: String(data.get('tags') ?? ''),
+        realHeightMm: height > 0 ? height : undefined,
+      },
+      files,
+      setProgress,
     );
-  };
+    abortRef.current = upload.abort;
+    try {
+      const result = await upload.promise;
+      abortRef.current = null;
+      navigate(`/jobs/${result.job.id}`);
+    } catch (err) {
+      abortRef.current = null;
+      setProgress(null);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
-  const filteredJobs = jobs.filter((job) => {
-    if (filter === 'ACTIVE') return job.step !== 'FINISHED' && job.step !== 'ERROR';
-    if (filter === 'COMPLETED') return job.step === 'FINISHED';
-    return true;
-  });
+  const uploading = progress !== null;
 
   return (
-    <div className="upload-page">
-      <header className="upload-header">
-        <small className="eyebrow">DIGITAL COLLECTIONS LAB</small>
-        <h1>Photogrammetry pipeline</h1>
-        <p>Create high-fidelity 3D records from your image folder and monitor each stage of reconstruction.</p>
-      </header>
+    <div className="page">
+      <div className="container">
+        <header className="page-head">
+          <p className="eyebrow">New scan</p>
+          <h1 className="page-title">Turn photos into a model.</h1>
+          <p className="page-lede">
+            Add 30 to 80 sharp, overlapping photos taken all around the object, or a 30 to 45 second video of the same walk. New to this? Read the <Link to="/guide">capture guide</Link> first.
+          </p>
+        </header>
 
-      <section className="upload-section">
-        <h2>1. Upload image folder</h2>
-        <p>Select a folder containing a complete photo set for a single collection object.</p>
-
-        <div className="upload-grid">
-          <div className="dropzone">
-            <p>Choose a folder with photos from your computer</p>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              // @ts-expect-error 
-              webkitdirectory="true"
-              directory="true"
-              multiple
-              onChange={handleFolderSelect}
-              hidden
-            />
-
-            <button
-              type="button"
-              className="btn-browse"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isUploading}
+        <form className="create-layout" onSubmit={submit}>
+          <div>
+            <div
+              className="dropzone"
+              data-dragging={dragging || undefined}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
             >
-              Browse folder
-            </button>
-            <p className="hint-text">JPG or PNG inside folder supported</p>
-          </div>
-
-          <div className="upload-controls">
-            <div className="form-group">
-              <label htmlFor="objectName">OBJECT NAME</label>
+              <span className="dropzone-icon">
+                <Icon name="upload" />
+              </span>
+              <h2>Drop photos or a video here</h2>
+              <p className="muted">JPEG or PNG photos, a zip of them, or an MP4 video · up to {limits.max_photo_mb} MB per photo</p>
+              <div className="row" style={{ justifyContent: 'center' }}>
+                <button type="button" className="btn btn-sm" onClick={() => fileInput.current?.click()} disabled={uploading}>
+                  Choose photos
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => folderInput.current?.click()} disabled={uploading}>
+                  <Icon name="folder" /> Choose a folder
+                </button>
+              </div>
               <input
-                id="objectName"
-                type="text"
-                placeholder="e.g. Ceramic vessel"
-                value={objectName}
-                onChange={(e) => setObjectName(e.target.value)}
+                ref={fileInput}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,.zip,application/zip,video/*"
+                hidden
+                onChange={(event) => {
+                  add([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
+              />
+              <input
+                ref={folderInput}
+                type="file"
+                hidden
+                // Chromium, Firefox and Safari all support picking a whole folder this way.
+                {...{ webkitdirectory: '' }}
+                onChange={(event) => {
+                  add([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
               />
             </div>
 
-            <div className="form-group">
-              <span className="label-text">SELECTED FOLDER</span>
-              <div className="selected-box">
-                {selectedFiles.length > 0 ? (
-                  <div>
-                    <strong>📁 {folderName}</strong>
-                    <div>{selectedFiles.length} photos ready</div>
+            {rejected.length ? (
+              <div style={{ marginTop: 16 }}>
+                <Notice kind="warning">
+                  <strong>
+                    {rejected.length} {rejected.length === 1 ? 'file was' : 'files were'} skipped
+                  </strong>
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                    {rejected.slice(0, 5).map((r) => (
+                      <li key={r.name}>
+                        {r.name}: {r.reason}
+                      </li>
+                    ))}
+                    {rejected.length > 5 ? <li>and {rejected.length - 5} more</li> : null}
+                  </ul>
+                </Notice>
+              </div>
+            ) : null}
+
+            {extracting ? (
+              <div className="photo-check" aria-live="polite">
+                <span className="photo-check-icon" data-state="busy">
+                  <Icon name="scan" />
+                </span>
+                <div>
+                  <strong>Taking frames from {extracting}</strong>
+                  <p className="muted small">The sharpest frame of each moment becomes a photo; nothing is sent yet.</p>
+                </div>
+              </div>
+            ) : null}
+
+            {files.length ? (
+              <>
+                <div className="row row-between" style={{ marginTop: 24 }}>
+                  <strong>
+                    {selection.photoCount} {selection.photoCount === 1 ? 'photo' : 'photos'}
+                    {selection.zipCount ? ` + ${selection.zipCount} zip` : ''} · {formatBytes(selection.totalBytes)}
+                  </strong>
+                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setFiles([])} disabled={uploading}>
+                    Remove all
+                  </button>
+                </div>
+                {photos.length ? (
+                  <div className="photo-check" aria-live="polite">
+                    <span className="photo-check-icon" data-state={checking ? 'busy' : flagged.length ? 'warn' : 'ok'}>
+                      <Icon name={checking ? 'scan' : flagged.length ? 'alert' : 'check'} />
+                    </span>
+                    <div>
+                      <strong>
+                        {checking
+                          ? `Checking photos · ${photos.length - checking} of ${photos.length}`
+                          : flagged.length
+                            ? `${flagged.length} ${flagged.length === 1 ? 'photo' : 'photos'} may weaken the model`
+                            : 'Every photo looks sharp and well exposed'}
+                      </strong>
+                      <p className="muted small">
+                        {issueCounts.length
+                          ? issueCounts.map(([issue, count]) => `${count} ${ISSUE_LABELS[issue].toLowerCase()}`).join(' · ')
+                          : 'Blur, exposure, duplicates and resolution are checked in your browser; nothing is sent yet.'}
+                      </p>
+                    </div>
+                    {flagged.length ? (
+                      <div className="row">
+                        <button type="button" className="btn btn-sm btn-ghost" aria-pressed={onlyFlagged} onClick={() => setOnlyFlagged((v) => !v)}>
+                          {onlyFlagged ? 'Show all' : 'Show them'}
+                        </button>
+                        {removable.length ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={uploading}
+                            onClick={() => {
+                              setFiles((list) => list.filter((file) => !removable.includes(file)));
+                              setOnlyFlagged(false);
+                            }}
+                          >
+                            Remove {removable.length}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                ) : (
-                  <span className="empty-text">No folder selected</span>
-                )}
+                ) : null}
+                <div className="thumbs">
+                  {shown.slice(0, PREVIEW_LIMIT).map((file) => (
+                    <Preview key={`${file.name}:${file.size}:${file.lastModified}`} file={file} issues={issues.get(file)} onRemove={() => setFiles((list) => list.filter((f) => f !== file))} />
+                  ))}
+                </div>
+                {shown.length > PREVIEW_LIMIT ? <p className="muted" style={{ marginTop: 8, fontSize: 14 }}>and {shown.length - PREVIEW_LIMIT} more</p> : null}
+              </>
+            ) : null}
+          </div>
+
+          <div className="card-panel">
+            <div className="field">
+              <label htmlFor="title">Object name</label>
+              <input id="title" name="title" className="input" required maxLength={120} placeholder="e.g. Bronze figurine" disabled={uploading} />
+            </div>
+            <div className="field">
+              <label htmlFor="description">Description</label>
+              <textarea id="description" name="description" className="textarea" maxLength={4000} rows={3} placeholder="What it is, where it comes from" disabled={uploading} />
+            </div>
+            <div className="field">
+              <label htmlFor="tags">Tags</label>
+              <input id="tags" name="tags" className="input" placeholder="sculpture, bronze" disabled={uploading} />
+              <span className="hint">Separate tags with commas.</span>
+            </div>
+            <div className="field">
+              <label htmlFor="height">Real height in millimetres</label>
+              <input id="height" name="height" className="input" type="number" min={1} max={100000} step="any" inputMode="decimal" placeholder="Optional" disabled={uploading} />
+              <span className="hint">Makes the model true to scale, so the ruler shows real millimetres.</span>
+            </div>
+
+            <div className="quality" aria-live="polite">
+              <div className="row row-between">
+                <span className="label">Coverage</span>
+                <span className="muted">{COVERAGE[level].label}</span>
+              </div>
+              <div className="quality-bar" data-level={level} style={{ ['--quality-color' as string]: COVERAGE[level].color }}>
+                <span />
+                <span />
+                <span />
               </div>
             </div>
 
-            <button
-              type="button"
-              className="btn-start"
-              onClick={handleStartPipeline}
-              disabled={selectedFiles.length === 0 || isUploading}
-            >
-              {isUploading ? 'Uploading...' : 'Start pipeline →'}
-            </button>
-          </div>
-        </div>
-      </section>
+            {pipeline.data?.mode === 'demo' ? (
+              <Notice kind="warning">
+                <strong>Demo mode.</strong> {pipeline.data.reason[0].toUpperCase() + pipeline.data.reason.slice(1)}. Your photos are stored, and a sample scan is published so you can try the whole flow.
+              </Notice>
+            ) : null}
+            {error ? <Notice kind="danger">{error}</Notice> : null}
 
-      <section className="jobs-section">
-        <div className="jobs-header">
-          <div>
-            <h2>2. Job status (Pipeline view)</h2>
-            <small>{jobs.filter((j) => j.step !== 'FINISHED').length} active jobs</small>
-          </div>
-
-          <div className="filter-tabs">
-            <button onClick={() => setFilter('ALL')} disabled={filter === 'ALL'}>All</button>
-            <button onClick={() => setFilter('ACTIVE')} disabled={filter === 'ACTIVE'}>Active</button>
-            <button onClick={() => setFilter('COMPLETED')} disabled={filter === 'COMPLETED'}>Completed</button>
-          </div>
-
-          {jobs.some((job) => job.step === 'FINISHED') && (
-            <nav className="navigation">
-              <Link to="/viewer" className="nav-btn">
-                Show Model
-              </Link>
-            </nav>
-          )}
-        </div>
-
-        <div className="jobs-list">
-          {filteredJobs.length === 0 && (
-            <p className="empty-jobs">
-              No pipeline jobs running yet. Select a folder above to start.
-            </p>
-          )}
-
-          {filteredJobs.map((job) => (
-            <div key={job.id} className="job-card">
-              <div className="job-info">
-                <div className="job-meta">
-                  {job.id} • {job.photoCount} photos ({job.folderName})
+            {uploading ? (
+              <div className="group">
+                <div className="row row-between" style={{ fontSize: 14 }}>
+                  <span>Uploading…</span>
+                  <span className="muted">{Math.round((progress ?? 0) * 100)}%</span>
                 </div>
-                <strong className="job-title">{job.objectName}</strong>
-              </div>
-
-              <div className="job-progress-wrapper">
-                <div className="job-status-row">
-                  <span>
-                    ● <strong>{job.stepLabel}</strong> ({job.step})
-                  </span>
-                  <span>{job.progress}%</span>
+                <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((progress ?? 0) * 100)}>
+                  <span style={{ width: `${(progress ?? 0) * 100}%` }} />
                 </div>
-
-                <progress value={job.progress} max={100} />
-
-                {job.errorMessage && (
-                  <div className="job-error">
-                    Error: {job.errorMessage}
-                  </div>
-                )}
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => abortRef.current?.()}>
+                  Cancel upload
+                </button>
               </div>
-
-              <div className="job-time">{job.createdAt}</div>
-            </div>
-          ))}
-        </div>
-      </section>
+            ) : (
+              <button type="submit" className="btn btn-block" disabled={!ready.ok || extracting !== null}>
+                Start reconstruction
+              </button>
+            )}
+            {!ready.ok && !uploading ? <p className="hint muted" style={{ fontSize: 13, textAlign: 'center' }}>{ready.reason}</p> : null}
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
