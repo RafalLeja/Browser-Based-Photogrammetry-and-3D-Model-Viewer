@@ -9,9 +9,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# The API and end-to-end jobs run once their tests are on the branch, so this same file can come
-# with any pull request without failing on the parts that are not merged yet.
-
 jobs:
   backend:
     name: API tests
@@ -21,14 +18,9 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
-      - id: tests
-        run: echo "found=$(test -d tests && echo yes)" >> "$GITHUB_OUTPUT"
-      - if: steps.tests.outputs.found == 'yes'
-        uses: astral-sh/setup-uv@v6
-      - if: steps.tests.outputs.found == 'yes'
-        run: uv sync --frozen
-      - if: steps.tests.outputs.found == 'yes'
-        run: uv run pytest -q
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run pytest -q
 
   pipeline:
     name: Pipeline tests
@@ -71,26 +63,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true # the showcase models are stored with Git LFS
-      - id: tests
-        run: echo "found=$(test -d e2e && echo yes)" >> "$GITHUB_OUTPUT"
-      - if: steps.tests.outputs.found == 'yes'
-        uses: astral-sh/setup-uv@v6
-      - if: steps.tests.outputs.found == 'yes'
-        run: uv sync --frozen
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
         working-directory: backend
-      - if: steps.tests.outputs.found == 'yes'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: viewer/package-lock.json
-      - if: steps.tests.outputs.found == 'yes'
-        run: npm ci
-      - if: steps.tests.outputs.found == 'yes'
-        run: npx playwright install --with-deps chromium
-      - if: steps.tests.outputs.found == 'yes'
-        run: npx playwright test
-      - if: failure() && steps.tests.outputs.found == 'yes'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+      - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report

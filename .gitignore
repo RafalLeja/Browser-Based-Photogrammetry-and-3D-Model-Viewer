@@ -1,4 +1,5 @@
-images/
+# The photo sets used for reconstruction (large; only the root folder, not docs/images).
+/images/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
