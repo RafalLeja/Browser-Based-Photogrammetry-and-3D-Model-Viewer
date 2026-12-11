@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { Annotation } from '../src/api.ts';
 import { fuzzyMatch, niceTicks } from '../src/lib/format.ts';
+import { nextPhase } from '../src/lib/kiosk.ts';
 import { citation, licenseBadge, reportOrder } from '../src/lib/museum.ts';
 import {
   assessPhotos,
@@ -139,3 +140,9 @@ test('chart ticks are whole, round numbers that reach the maximum', () => {
   assert.deepEqual(niceTicks(23), [0, 5, 10, 15, 20, 25]);
 });
 
+test('the kiosk loop turns the object, tours its notes, then moves on', () => {
+  assert.deepEqual(nextPhase({ kind: 'turn' }, 2), { kind: 'note', index: 0 });
+  assert.deepEqual(nextPhase({ kind: 'note', index: 0 }, 2), { kind: 'note', index: 1 });
+  assert.equal(nextPhase({ kind: 'note', index: 1 }, 2), 'next-object');
+  assert.equal(nextPhase({ kind: 'turn' }, 0), 'next-object');
+});

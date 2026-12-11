@@ -9,6 +9,7 @@ import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
 import { JobPage, JobsPage } from './pages/jobs';
+import { Kiosk } from './pages/kiosk';
 import { Embed, Login, NotFound } from './pages/misc';
 import { ConditionReport } from './pages/report';
 import { Upload } from './pages/upload';
@@ -39,6 +40,7 @@ export default function App() {
           <CommandPalette />
           <Routes>
             <Route path="/embed/:id" element={<Embed />} />
+            <Route path="/kiosk" element={<Kiosk />} />
             <Route path="/objects/:id/report" element={<ConditionReport />} />
             <Route element={<Shell footer={false} />}>
               <Route path="/objects/:id" element={<ObjectRoute />} />

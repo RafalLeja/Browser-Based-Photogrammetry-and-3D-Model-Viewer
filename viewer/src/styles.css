@@ -3126,6 +3126,237 @@ kbd {
   }
 }
 
+/* ---------- Kiosk ---------- */
+
+.kiosk {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 0%, #2a2a2e 0%, #0b0b0d 60%);
+  color: #f5f5f7;
+  user-select: none;
+}
+
+.kiosk .stage-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.kiosk-empty {
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.kiosk-caption {
+  position: absolute;
+  left: clamp(20px, 4vw, 56px);
+  bottom: clamp(104px, 15vh, 150px);
+  max-width: min(560px, 80vw);
+  pointer-events: none;
+}
+
+.kiosk-object,
+.kiosk-note {
+  display: grid;
+  gap: 10px;
+  animation: kiosk-in 700ms var(--ease-out);
+}
+
+.kiosk-object h1 {
+  font-size: clamp(36px, 5vw, 64px);
+  line-height: 1.05;
+}
+
+.kiosk-note h2 {
+  font-size: clamp(28px, 3.6vw, 44px);
+}
+
+.kiosk-note p,
+.kiosk-description {
+  font-size: clamp(17px, 1.6vw, 21px);
+  line-height: 1.45;
+  color: #d2d2d7;
+}
+
+.kiosk-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kiosk-meta {
+  font-size: 17px;
+  color: #a1a1a6;
+}
+
+.kiosk-accession {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: #a1a1a6;
+}
+
+.kiosk .note-kind {
+  color: #a1a1a6;
+}
+
+.kiosk-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 36px;
+  translate: -50% 0;
+  margin: 0;
+  padding: 10px 20px;
+  border-radius: var(--pill);
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 15px;
+  animation: kiosk-pulse 2.4s ease-in-out infinite;
+}
+
+.kiosk-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+.kiosk-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+}
+
+.kiosk-btn svg {
+  width: 24px;
+  height: 24px;
+}
+
+.kiosk-notes {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.kiosk-chip {
+  flex: none;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--pill);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.kiosk-chip[aria-pressed="true"] {
+  background: #fff;
+  color: #1d1d1f;
+}
+
+.kiosk-progress {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  gap: 6px;
+}
+
+.kiosk-progress span {
+  width: 28px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.kiosk-progress span[data-current] {
+  background: #fff;
+}
+
+.kiosk-countdown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 12px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(6px);
+}
+
+.kiosk-countdown h2 {
+  font-size: 44px;
+}
+
+.kiosk-countdown p {
+  font-size: 20px;
+  color: #d2d2d7;
+}
+
+.kiosk-exit {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f5f5f7;
+  opacity: 0.5;
+}
+
+.kiosk-exit:hover {
+  opacity: 1;
+}
+
+.kiosk-exit svg {
+  width: 20px;
+  height: 20px;
+}
+
+@keyframes kiosk-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes kiosk-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kiosk-object,
+  .kiosk-note,
+  .kiosk-hint {
+    animation: none;
+  }
+}
+
 /* ---------- Home: feature tiles with product images ---------- */
 
 .tile-copy {
