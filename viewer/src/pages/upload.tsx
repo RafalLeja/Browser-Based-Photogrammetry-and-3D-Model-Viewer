@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import './upload.css';
-import { Link, Routes } from 'react-router';
+import { Link } from 'react-router';
 
 interface PipelineJob {
   id: string;
@@ -12,6 +12,7 @@ interface PipelineJob {
   progress: number;
   createdAt: string;
   errorMessage?: string;
+  modelId?: string;
 }
 
 interface SSEPayload {
@@ -19,6 +20,7 @@ interface SSEPayload {
   label?: string;
   progress?: number;
   error?: string;
+  modelId?: string;
 }
 
 export function Upload() {
@@ -52,7 +54,6 @@ export function Upload() {
       }
     }
   };
-
 
   const createInitialJob = (
     objectNameInput: string,
@@ -96,7 +97,6 @@ export function Upload() {
     }
   };
 
-
   const streamPipelineStatus = async (
     body: ReadableStream<Uint8Array>,
     jobId: string,
@@ -131,7 +131,6 @@ export function Upload() {
       fileInputRef.current.value = '';
     }
   };
-
 
   const handleStartPipeline = async () => {
     if (selectedFiles.length === 0) return;
@@ -174,6 +173,7 @@ export function Upload() {
           stepLabel: payload.label ?? payload.step,
           progress: payload.progress ?? job.progress,
           errorMessage: payload.error,
+          modelId: payload.modelId ?? job.modelId,
         };
       })
     );
@@ -184,6 +184,8 @@ export function Upload() {
     if (filter === 'COMPLETED') return job.step === 'FINISHED';
     return true;
   });
+
+  const latestFinishedJob = jobs.find((job) => job.step === 'FINISHED' && job.modelId);
 
   return (
     <div className="upload-page">
@@ -274,9 +276,12 @@ export function Upload() {
             <button onClick={() => setFilter('COMPLETED')} disabled={filter === 'COMPLETED'}>Completed</button>
           </div>
 
-          {jobs.some((job) => job.step === 'FINISHED') && (
+          {latestFinishedJob && (
             <nav className="navigation">
-              <Link to="/viewer" className="nav-btn">
+              <Link
+                to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
+                className="nav-btn"
+              >
                 Show Model
               </Link>
             </nav>
