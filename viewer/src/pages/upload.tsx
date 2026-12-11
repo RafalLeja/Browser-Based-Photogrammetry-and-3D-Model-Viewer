@@ -295,35 +295,66 @@ export function Upload() {
             </p>
           )}
 
-          {filteredJobs.map((job) => (
-            <div key={job.id} className="job-card">
-              <div className="job-info">
-                <div className="job-meta">
-                  {job.id} • {job.photoCount} photos ({job.folderName})
-                </div>
-                <strong className="job-title">{job.objectName}</strong>
-              </div>
+          {filteredJobs.map((job) => {
+            const isDone = job.step === 'FINISHED';
+            const isError = job.step === 'ERROR';
 
-              <div className="job-progress-wrapper">
-                <div className="job-status-row">
-                  <span>
-                    ● <strong>{job.stepLabel}</strong> ({job.step})
-                  </span>
-                  <span>{job.progress}%</span>
-                </div>
-
-                <progress value={job.progress} max={100} />
-
-                {job.errorMessage && (
-                  <div className="job-error">
-                    Error: {job.errorMessage}
+            return (
+              <div
+                key={job.id}
+                className={`job-card ${isDone ? 'job-card--completed' : ''} ${isError ? 'job-card--error' : ''}`}
+              >
+                <div className="job-info">
+                  <div className="job-meta">
+                    {job.id} • {job.photoCount} photos ({job.folderName})
                   </div>
-                )}
-              </div>
+                  <strong className="job-title">{job.objectName}</strong>
+                </div>
 
-              <div className="job-time">{job.createdAt}</div>
-            </div>
-          ))}
+                <div className="job-progress-wrapper">
+                  <div className="job-status-row">
+                    <span>
+                      {isDone ? (
+                        <strong className="status-badge-done">✓ Model ready to view</strong>
+                      ) : isError ? (
+                        <strong className="status-badge-error">✕ Reconstruction failed</strong>
+                      ) : (
+                        <>
+                          ● <strong>{job.stepLabel}</strong> ({job.step})
+                        </>
+                      )}
+                    </span>
+                    <span>{job.progress}%</span>
+                  </div>
+
+                  <progress
+                    className={isDone ? 'progress-done' : ''}
+                    value={job.progress}
+                    max={100}
+                  />
+
+                  {job.errorMessage && (
+                    <div className="job-error">
+                      Error: {job.errorMessage}
+                    </div>
+                  )}
+                </div>
+
+                <div className="job-actions">
+                  {isDone && job.modelId ? (
+                    <Link
+                      to={`/viewer?model=${encodeURIComponent(job.modelId)}`}
+                      className="btn-show-model"
+                    >
+                      Show Model →
+                    </Link>
+                  ) : (
+                    <span className="job-time">{job.createdAt}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>
