@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "node --test \"test/**/*.test.ts\"",
+    "e2e": "playwright test",
     "optimize": "node scripts/optimize-glb.mjs",
     "check": "npm run typecheck && npm test && npm run build"
   },
@@ -20,6 +21,7 @@
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
     "@playcanvas/splat-transform": "3.13.1",
+    "@playwright/test": "1.65.0",
     "@types/node": "24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

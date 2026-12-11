@@ -26,3 +26,7 @@ dist-ssr
 
 # Copied from three at dev/build time (see vite.config.ts)
 public/decoders/
+
+# Playwright
+test-results/
+playwright-report/
