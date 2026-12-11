@@ -45,6 +45,8 @@ def main() -> None:
         help="Restart the pipeline from the beginning, ignoring any previous progress",
     )
     args = arg_parser.parse_args()
+    # Line by line, so the API sees each step as it happens and in order with COLMAP's own output.
+    sys.stdout.reconfigure(line_buffering=True)
 
     if not args.input.is_dir():
         arg_parser.error(f"Input directory does not exist: {args.input}")

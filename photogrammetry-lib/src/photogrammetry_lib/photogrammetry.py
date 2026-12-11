@@ -1,6 +1,5 @@
 import json
 import shutil
-import subprocess
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -8,8 +7,14 @@ from pathlib import Path
 
 import pycolmap
 
+from .postprocess import main as make_web_model
+from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
-from .texture_baking import bake_texture
+
+
+# Raise when a change makes old workspaces wrong to resume. 2: a coarser, less trimmed Poisson
+# mesh that postprocess.py turns into the web model, instead of the Blender bake.
+PIPELINE_VERSION = 2
 
 
 class PhotogrammetryStep(Enum):
@@ -23,11 +28,8 @@ class PhotogrammetryStep(Enum):
     PATCH_MATCHING = 8
     STEREO_FUSION = 9
     POISSON_MESHING = 10
-    SIMPLIFY_MESH = 11
-    TEXTURE_MESH = 12
-    BAKE_TEXTURE = 13
-    EXPORT_DENSE_MODEL = 14
-    FINISHED = 15
+    EXPORT_DENSE_MODEL = 11
+    FINISHED = 12
 
 
 class PhotogrammetryModel:
@@ -37,19 +39,20 @@ class PhotogrammetryModel:
         """
         Arguments:
             image_path (Path): The path to the directory containing the input images.
-            output_file (Path | None): The path to the output file where the generated .ply file will be saved. If None, the model will not be exported to a file.
+            output_file (Path | None): Where the model is saved: a .ply file gets the raw Poisson mesh,
+                a .glb file the web-ready model (postprocess.py). If None, the model is not exported.
 
         """
         self.output_dir = get_output_directory(image_path)
         self.database_path = self.output_dir / "database.db"
-        self.image_dir = image_path
+        self.input_dir = image_path
+        # Every step after loading reads the workspace's copy, also when a resumed run skips loading.
+        self.image_dir = self.output_dir / "images"
         self.output_file = output_file
         self.sparse_dir = self.output_dir / "sparse"
         self.dense_dir = self.output_dir / "dense"
-        self.textured_dir = self.dense_dir / "textured"
-        self.meshed_glb_path = self.textured_dir / "mesh.glb"
-        self.simplified_mesh_path = self.dense_dir / "meshed-poisson-simplified.ply"
-        self.meshed_ply_path = self.dense_dir / "meshed-poisson.ply"
+        self.meshed_path: Path = self.dense_dir / "meshed-poisson.ply"
+        self.fused_path = self.dense_dir / "fused.ply"  # here too, so a resumed run can mesh
         self.times = {}
 
         self.steps = {
@@ -62,19 +65,26 @@ class PhotogrammetryModel:
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
-            PhotogrammetryStep.SIMPLIFY_MESH: self.simplify_mesh,
-            PhotogrammetryStep.TEXTURE_MESH: self.texture_mesh,
-            PhotogrammetryStep.BAKE_TEXTURE: self.bake_texture,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
         }
+        if not restart:
+            self.get_status()
+            # Workspaces are keyed by the photos, so the same upload again resumes the old run: one
+            # left by an older pipeline starts over instead of repeating what that version got wrong.
+            restart = self.version != PIPELINE_VERSION
         if restart:
             self.step = PhotogrammetryStep.INIT
             self.times = {}
-        else:
-            self.get_status()
+            # COLMAP skips photos already in the database, so a restart starts from an empty one.
+            self.database_path.unlink(missing_ok=True)
+            # Patch match also skips views whose depth maps exist: old ones must not be reused.
+            for old in (self.sparse_dir, self.dense_dir):
+                shutil.rmtree(old, ignore_errors=True)
 
+        # The cameras are written before SPARSE_RECONSTRUCTION is saved as done, so a run that
+        # stopped right after it must load them too: the export step that comes next needs them.
         if (
-            self.step.value < PhotogrammetryStep.EXPORT_SPARSE_MODEL.value
+            self.step.value < PhotogrammetryStep.SPARSE_RECONSTRUCTION.value
             or not self.sparse_dir.exists()
         ):
             self.reconstruction: pycolmap.Reconstruction | None = None
@@ -95,28 +105,29 @@ class PhotogrammetryModel:
                 status_json = json.load(f)
                 self.times = status_json.get("times", {})
                 self.step = PhotogrammetryStep[status_json.get("step", "INIT")]
+                self.version = status_json.get("version", 1)
         except Exception as e:
             print(f"Warning: Failed to read status file: {e}")
             self.step = PhotogrammetryStep.INIT
             self.times = {}
+            self.version = PIPELINE_VERSION
             self.save_status()
 
     def save_status(self):
         status_json = {
             "step": self.step.name,
             "times": self.times,
+            "version": PIPELINE_VERSION,
         }
 
         with open(self.output_dir / "status.json", "w") as f:
             json.dump(status_json, f, indent=4)
 
     def load_images(self):
-        (self.output_dir / "images").mkdir(exist_ok=True)
-        for item in self.image_dir.iterdir():
+        self.image_dir.mkdir(exist_ok=True)
+        for item in self.input_dir.iterdir():
             if item.is_file():
-                shutil.copy(item, self.output_dir / "images" / item.name)
-
-        self.image_dir = self.output_dir / "images"
+                shutil.copy(item, self.image_dir / item.name)
 
     def extract_features(self):
         pycolmap.extract_features(
@@ -138,10 +149,17 @@ class PhotogrammetryModel:
             output_path=self.output_dir,
         )
 
+        photos = sum(1 for p in self.image_dir.iterdir() if p.is_file())
         if not maps:
-            raise RuntimeError("Sparse reconstruction failed.")
+            raise RuntimeError(
+                f"None of the {photos} photos could be placed: they share too few recognisable "
+                "points. Shiny, dark, see-through or plain objects need help: stand the object on "
+                "a printed sheet that turns with it, or dust it with a matte spray, and take more "
+                "photos with more overlap (see the capture guide)."
+            )
 
         reconstruction = max(maps.values(), key=lambda r: r.num_reg_images())
+        print(f"Placed {reconstruction.num_reg_images()} of {photos} photos.")
         self.reconstruction = reconstruction
 
         reconstruction.write(self.sparse_dir)
@@ -174,13 +192,21 @@ class PhotogrammetryModel:
             input_type="geometric",
             output_type="ply",
         )
+        if ply_vertex_count(self.fused_path) == 0:  # Poisson meshing would crash on it
+            raise RuntimeError(
+                "Dense matching found no surface points. The photos may be too blurry or too far "
+                "apart, or the object too plain or shiny to match (see the capture guide)."
+            )
 
     def poisson_meshing(self):
         options = pycolmap.PoissonMeshingOptions()
 
-        options.depth = 13
+        # COLMAP's defaults (depth 13, trim 10) left a plain plush toy pitted and full of holes,
+        # where its fabric gave few points; trim 7 closed it. The depth follows the cloud's noise.
+        options.depth = poisson_depth(read_ply(self.fused_path).vertices)
+        print(f"Poisson depth {options.depth}, matched to the noise of the dense points.")
         options.point_weight = 1.0
-        options.trim = 10.0
+        options.trim = 7.0
         options.color = True
 
         pycolmap.poisson_meshing(
@@ -189,30 +215,13 @@ class PhotogrammetryModel:
             options=options,
         )
 
-    def simplify_mesh(self):
-        options = pycolmap.MeshSimplificationOptions()
-        options.target_face_ratio = 0.08
-
-        pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path, options=options)
-
-    def texture_mesh(self):
-        # No bindings for pycolmap texture mapping, so we use the CLI for now
-        subprocess.run(
-            [
-                "colmap",
-                "mesh_texturer",
-                "--input_path",
-                str(self.simplified_mesh_path),
-                "--output_path",
-                str(self.textured_dir),
-                "--workspace_path",
-                str(self.dense_dir),
-            ],
-            check=True,
-        )
-
-    def bake_texture(self):
-        bake_texture(self.textured_dir)
+        self.meshed_path = self.dense_dir / "meshed-poisson.ply"
+        if ply_vertex_count(self.meshed_path) == 0:  # trimmed away: too few points to hold a surface
+            raise RuntimeError(
+                f"Dense matching found only {ply_vertex_count(self.fused_path)} surface points, too "
+                "few to build a surface. The photos may be too small, blurry or far apart, or the "
+                "object too plain or shiny to match (see the capture guide)."
+            )
 
     def export_sparse_model(self):
         if self.output_file is None:
@@ -230,10 +239,16 @@ class PhotogrammetryModel:
         if self.output_file is None:
             return
 
-        if self.meshed_glb_path.exists():
+        if self.meshed_path.exists():
             print(f"Exporting dense model to {self.output_file}")
             self.output_file.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(self.meshed_glb_path, self.output_file)
+            if self.output_file.suffix.lower() == ".glb":
+                # Upright, cropped to the object and painted from the photos (postprocess.py).
+                make_web_model(
+                    [str(self.meshed_path), str(self.output_file), "--sparse", str(self.sparse_dir), "--workspace", str(self.dense_dir)]
+                )
+            else:
+                shutil.copy(self.meshed_path, self.output_file)
             return
 
         raise RuntimeError("No dense reconstruction available; run pipeline first.")
