@@ -1,8 +1,9 @@
+from datetime import datetime
 from urllib.parse import quote_plus
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import Column, Integer, String, create_engine
+from sqlalchemy import JSON, Column, DateTime, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER
 
@@ -47,6 +48,17 @@ class UserDB(Base):
     name = Column(String, nullable=False)
     role = Column(String, default="Curator")
     initials = Column(String, nullable=False)
+
+
+class ModelDB(Base):
+    __tablename__ = "models"
+
+    id = Column(String, primary_key=True, index=True)
+    title = Column(String, nullable=False)
+    file_url = Column(String, nullable=False)
+    thumbnail_url = Column(String, nullable=True)
+    tags = Column(JSON, default=list)
+    created_at = Column(DateTime, default=datetime.now())
 
 
 Base.metadata.create_all(bind=engine)

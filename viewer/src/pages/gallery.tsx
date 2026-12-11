@@ -1,7 +1,46 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MODELS_LIST } from '../data/models';
 
+interface GalleryModel {
+  id: string;
+  title: string;
+  date: string;
+  thumbnail?: string;
+  modelUrl?: string;
+  tags: string[];
+}
+
 export function Gallery() {
+  const [models, setModels] = useState<GalleryModel[]>(MODELS_LIST);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    fetch('http://localhost:8000/api/models')
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to fetch models');
+        return res.json();
+      })
+      .then((dbModels: GalleryModel[]) => {
+        setModels([...dbModels, ...MODELS_LIST]);
+      })
+      .catch((err) => {
+        console.error('Error loading models:', err);
+      })
+      .finally(() => {
+        setIsLoading(false);
+      });
+  }, []);
+
+  const filteredModels = models.filter((item) => {
+    const query = searchQuery.toLowerCase();
+    return (
+      item.title.toLowerCase().includes(query) ||
+      item.tags.some((tag) => tag.toLowerCase().includes(query))
+    );
+  });
+
   return (
     <>
       <section className="hero">
@@ -16,7 +55,12 @@ export function Gallery() {
         <div className="search-box">
           <label>SEARCH COLLECTION</label>
           <div className="input-wrapper">
-            <input type="text" placeholder="Search by title, type, or period" />
+            <input
+              type="text"
+              placeholder="Search by title, type, or period"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
           </div>
         </div>
 
@@ -29,12 +73,14 @@ export function Gallery() {
       </section>
 
       <div className="grid-header">
-        <span className="item-count">{MODELS_LIST.length} objects</span>
+        <span className="item-count">
+          {isLoading ? 'Loading...' : `${filteredModels.length} objects`}
+        </span>
         <span className="view-mode">Interactive 3D records</span>
       </div>
 
       <section className="items-grid">
-        {MODELS_LIST.map((item) => (
+        {filteredModels.map((item) => (
           <Link
             to={`/viewer?model=${encodeURIComponent(item.id)}`}
             key={item.id}
