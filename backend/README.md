@@ -2,14 +2,16 @@
 
 Two services live here while the team moves over:
 
-- `app/`: the Vitrine API (collection, photo uploads, reconstruction jobs, notes, shared views).
-  Described below.
+- `app/`: the Vitrine API (collection, museum records, photo uploads, reconstruction jobs, notes,
+  shared views, visitor numbers). Described below.
 - `src/backend/`: the first API (models table, `/api/models`, Postgres). See the end of this file.
 
 ## Vitrine API
 
 FastAPI service for the collection, photo uploads, reconstruction jobs, annotations and shared
-views. A background worker thread runs reconstructions one at a time.
+views. Each object carries a museum record, a rights statement (open licences allow downloads)
+and a text alternative; visits are counted for the dashboard. A background worker thread runs
+reconstructions one at a time.
 
 ### Run
 
@@ -48,7 +50,7 @@ app/
 ├─ main.py            App factory, middleware (origin check, security headers), lifespan
 ├─ seed.py            Curator account and showcase objects
 ├─ core/              Settings (env), password hashing, sessions, rate limiter
-├─ database/          Engine, sessions, declarative base
+├─ database/          Engine, sessions, declarative base, columns added to older databases
 ├─ models/            users, passwords, sessions, objects, jobs, annotations, saved_views
 ├─ schemas/           Request and response models; text cleaning and vector validation
 ├─ services/          Safe photo storage (magic bytes, zips), path resolution

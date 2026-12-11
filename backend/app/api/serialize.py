@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Annotation, CollectionObject, Job, User
-from app.schemas.object import AnnotationOut, JobOut, ObjectOut, iso
+from app.schemas.object import OPEN_LICENSES, AnnotationOut, JobOut, ObjectOut, iso
 
 API = "/api/v1"
 
@@ -22,6 +22,11 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         title=obj.title,
         description=obj.description,
         tags=list(obj.tags or []),
+        record=dict(obj.record or {}),
+        license=obj.license,
+        downloadable=obj.license in OPEN_LICENSES and obj.model_path is not None,
+        alt_text=obj.alt_text,
+        visits=obj.visits or 0,
         status=obj.status,
         model_url=f"{API}/objects/{obj.id}/model?v={model_version}" if obj.model_path else None,
         model_format=obj.model_format,
@@ -49,6 +54,8 @@ def annotation_out(db: Session, annotation: Annotation) -> AnnotationOut:
         normal=annotation.normal,
         title=annotation.title,
         text=annotation.text,
+        category=annotation.category or "note",
+        severity=annotation.severity,
         author=(author.display_name or author.login) if author else None,
         created_at=iso(annotation.created_at),
         updated_at=iso(annotation.updated_at),
