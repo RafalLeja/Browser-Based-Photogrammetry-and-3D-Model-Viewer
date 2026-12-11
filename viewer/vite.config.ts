@@ -1,3 +1,5 @@
+import { cpSync, existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 
 /**
@@ -15,7 +17,7 @@ function missingAssetsAre404(): Plugin {
       return () => {
         server.middlewares.use((req, res, next) => {
           const path = (req.originalUrl ?? '').split('?')[0];
-          if (!/\.(glb|gltf|bin|hdr)$/i.test(path)) return next();
+          if (!/\.(glb|gltf|bin|hdr|ply|wasm)$/i.test(path)) return next();
           res.statusCode = 404;
           res.end();
         });
@@ -24,6 +26,17 @@ function missingAssetsAre404(): Plugin {
   };
 }
 
+/** Copies three's Draco and Basis decoders into public/decoders, where the viewer fetches them. */
+function decoders(): Plugin {
+  const copy = () => {
+    const libs = fileURLToPath(new URL('./node_modules/three/examples/jsm/libs/', import.meta.url));
+    const out = fileURLToPath(new URL('./public/decoders/', import.meta.url));
+    if (!existsSync(`${out}draco/draco_decoder.wasm`)) cpSync(`${libs}draco/gltf`, `${out}draco`, { recursive: true });
+    if (!existsSync(`${out}basis/basis_transcoder.wasm`)) cpSync(`${libs}basis`, `${out}basis`, { recursive: true });
+  };
+  return { name: 'copy-decoders', buildStart: copy, configureServer: copy };
+}
+
 export default defineConfig({
-  plugins: [missingAssetsAre404()],
+  plugins: [decoders(), missingAssetsAre404()],
 });
