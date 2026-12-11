@@ -58,6 +58,7 @@ def test_features_are_found_and_matched_for_wide_angles(
     # affine-covariant SIFT with domain size pooling plus guided matching placed all 19.
     monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path / "workspaces")
     monkeypatch.setattr(photogrammetry, "dense_backend", lambda: backend)
+    monkeypatch.setattr(photogrammetry, "write_still_camera_masks", lambda *_: 0)
     monkeypatch.setattr(photogrammetry, "read_cameras", lambda _: {"a.jpg": (8, 8, None), "b.jpg": (8, 8, None)})
     calls: list[tuple] = []
     monkeypatch.setattr(photogrammetry.PhotogrammetryModel, "run_program", lambda _, *args: calls.append(args))

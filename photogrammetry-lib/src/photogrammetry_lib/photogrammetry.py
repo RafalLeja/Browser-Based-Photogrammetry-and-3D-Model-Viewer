@@ -10,6 +10,7 @@ import pycolmap
 
 from .cameras import camera_groups, read_cameras
 from .cuda import dense_backend
+from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import main as make_web_model
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
@@ -18,7 +19,8 @@ from .storage import get_output_directory
 # Raise when a change makes old workspaces wrong to resume. 2: a coarser, less trimmed Poisson
 # mesh that postprocess.py turns into the web model, instead of the Blender bake. 3: cameras
 # shared per lens, affine-covariant SIFT with guided matching, and a lighter patch match.
-PIPELINE_VERSION = 3
+# 4: the unchanging background hidden when a still camera watched the object turn.
+PIPELINE_VERSION = 4
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
 # matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
@@ -127,6 +129,7 @@ class PhotogrammetryModel:
         self.backend = dense_backend()
         self.program = None if self.backend in (None, "pycolmap") else self.backend
         self.device = "cuda" if self.backend == "pycolmap" else "cpu"
+        self.mask_dir = self.output_dir / "masks"  # still camera: what never moves (masks.py)
 
     def get_status(self):
         try:
@@ -173,8 +176,16 @@ class PhotogrammetryModel:
             )
 
     def extract_features(self):
-        # Photos from one camera and lens share one camera (see cameras.py). One extraction per
-        # group, as COLMAP sets cameras per run.
+        reader = pycolmap.ImageReaderOptions()
+        shutil.rmtree(self.mask_dir, ignore_errors=True)  # masks of an earlier run must not linger
+        if masked := write_still_camera_masks(self.image_dir, self.mask_dir):
+            print(
+                f"The camera stood still while the object was turned: the unchanging background "
+                f"is hidden in {masked} photos, so only the object is matched."
+            )
+            reader.mask_path = str(self.mask_dir)
+        # Photos from one camera and lens share one camera (see cameras.py); a still camera's
+        # photos are one such group. One extraction per group, as COLMAP sets cameras per run.
         shared, alone = camera_groups(read_cameras(self.image_dir))
         if shared:
             print(f"{sum(map(len, shared))} photos share {len(shared)} camera(s): same size and lens.")
@@ -183,12 +194,14 @@ class PhotogrammetryModel:
             if self.program:
                 image_list = self.output_dir / "image-list.txt"
                 image_list.write_text("\n".join(names) + "\n", encoding="utf-8")
+                still = ["--ImageReader.mask_path", str(self.mask_dir)] if masked else []
                 self.run_program(
                     "feature_extractor",
                     "--database_path", str(self.database_path),
                     "--image_path", str(self.image_dir),
                     "--image_list_path", str(image_list),
                     "--ImageReader.single_camera", "1" if single else "0",
+                    *still,
                     *SIFT_OPTIONS,
                 )  # fmt: skip
                 continue
@@ -200,25 +213,37 @@ class PhotogrammetryModel:
                 image_path=self.image_dir,
                 image_names=names,
                 camera_mode=pycolmap.CameraMode.SINGLE if single else pycolmap.CameraMode.AUTO,
+                reader_options=reader,
                 extraction_options=extraction,
                 device="cpu",
             )
 
     def feature_matching(self):
+        # Still camera: drop the matches that stay put (background the masks missed) before the
+        # geometry is checked, or they would pin the photos to one spot.
+        still = self.mask_dir.is_dir()
         if self.program:
             self.run_program(
                 "exhaustive_matcher",
                 "--database_path", str(self.database_path),
-                "--FeatureMatching.guided_matching", "1",
+                "--FeatureMatching.skip_geometric_verification", "1" if still else "0",
+                "--FeatureMatching.guided_matching", "0" if still else "1",
             )  # fmt: skip
+        else:
+            options = pycolmap.FeatureMatchingOptions()
+            options.skip_geometric_verification = still
+            options.guided_matching = not still  # guided matching needs the geometry it skips
+            pycolmap.match_exhaustive(
+                database_path=self.database_path,
+                matching_options=options,
+                device=self.device,
+            )
+        if not still:
             return
-        options = pycolmap.FeatureMatchingOptions()
-        options.guided_matching = True
-        pycolmap.match_exhaustive(
-            database_path=self.database_path,
-            matching_options=options,
-            device=self.device,
-        )
+        pairs = self.output_dir / "pairs.txt"
+        removed, total = drop_still_matches(self.database_path, pairs)
+        print(f"Removed {removed} of {total} matches that did not move between photos.")
+        pycolmap.verify_matches(self.database_path, pairs)
 
     def sparse_reconstruction(self):
         maps = pycolmap.incremental_mapping(
