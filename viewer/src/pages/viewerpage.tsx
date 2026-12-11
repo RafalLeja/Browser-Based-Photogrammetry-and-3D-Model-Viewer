@@ -1,27 +1,15 @@
-// Demo page. It imports only the public API and lil-gui, never three,
-// which proves the API is enough for a real frontend.
 import { useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import GUI from 'lil-gui';
 import { createViewer } from '../index';
 import type { EnvironmentOptions, LoadOptions, ToneMappingName, Vec3, Viewer } from '../index';
+import { MODELS, MODELS_LIST } from '../data/models';
 
 const BASE = import.meta.env.BASE_URL;
 const STUDIO_HDR = `${BASE}hdr/studio_small_09_1k.hdr`;
 
 /** COLMAP keeps the first photo's camera frame, where +Y points down. */
 const COLMAP_UP: Vec3 = [0, -1, 0];
-
-const MODELS: Record<string, { url: string; options?: LoadOptions }> = {
-  DamagedHelmet: { url: `${BASE}models/DamagedHelmet.glb` },
-  // Rafał's pipeline output: a COLMAP Poisson mesh with vertex colours. `up` is the normal of
-  // the ground it stands on, measured with PCA, until the pipeline outputs +Y up (W05).
-  'eagle (pipeline PLY)': {
-    url: `${BASE}models/eagle-dense.ply`,
-    options: { up: [0.2014, -0.6971, -0.6881] },
-  },
-  // On purpose: shows what a failed download looks like.
-  'missing file (error test)': { url: `${BASE}models/does-not-exist.glb` },
-};
 
 const ENVIRONMENTS: Record<string, EnvironmentOptions> = {
   'Studio HDR': { hdrUrl: STUDIO_HDR },
@@ -35,6 +23,11 @@ export function ViewerPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<HTMLDivElement>(null);
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedModel = searchParams.get('model');
+  const initialModelKey =
+    requestedModel && MODELS[requestedModel] ? requestedModel : MODELS_LIST[0].id;
 
   useEffect(() => {
     if (!stageRef.current || !statusRef.current || !containerRef.current) return;
@@ -137,7 +130,7 @@ export function ViewerPage() {
       });
 
       const params = {
-        model: 'eagle',
+        model: initialModelKey,
         environment: 'Studio HDR',
         showBackground: false,
         intensity: 1,
@@ -153,25 +146,44 @@ export function ViewerPage() {
           viewer.addPin({ id: 'test', position: [0, 0, 0], normal: [0, 1, 0], title: 'Test' }),
       };
 
-      // Ensure GUI is attached to our specific container, not the document body
+      // Labels for map in lil-gui: { "Damaged Helmet": "DamagedHelmet", ... }
+      const modelOptions = Object.fromEntries(
+        MODELS_LIST.map((m) => [m.title, m.id])
+      );
+
       gui = new GUI({ title: 'Viewer controls', container });
       gui.domElement.style.position = 'absolute';
       gui.domElement.style.top = '20px';
       gui.domElement.style.right = '20px';
-      gui.add(params, 'model', Object.keys(MODELS)).name('Model').onChange((name: string) => {
-        statusObj.model = name;
-        renderStatus();
-        viewer.load(MODELS[name].url, MODELS[name].options).catch(ignoreRejection);
-      });
-      gui.add(params, 'environment', Object.keys(ENVIRONMENTS)).name('Environment').onChange((name: string) => {
-        params.showBackground = true;
-        gui!.controllersRecursive().forEach(c => c.updateDisplay());
-        viewer.setEnvironment({
-          ...ENVIRONMENTS[name],
-          showBackground: true
-        }).catch(ignoreRejection);
-      });
-      gui.add(params, 'showBackground')
+
+      gui
+        .add(params, 'model', modelOptions)
+        .name('Model')
+        .onChange((selectedId: string) => {
+          const nextModel = MODELS[selectedId];
+          if (!nextModel) return;
+          statusObj.model = nextModel.title;
+          renderStatus();
+          setSearchParams({ model: selectedId }, { replace: true });
+          viewer.load(nextModel.url, nextModel.options).catch(ignoreRejection);
+        });
+
+      gui
+        .add(params, 'environment', Object.keys(ENVIRONMENTS))
+        .name('Environment')
+        .onChange((name: string) => {
+          params.showBackground = true;
+          gui!.controllersRecursive().forEach((c) => c.updateDisplay());
+          viewer
+            .setEnvironment({
+              ...ENVIRONMENTS[name],
+              showBackground: true,
+            })
+            .catch(ignoreRejection);
+        });
+
+      gui
+        .add(params, 'showBackground')
         .name('Show background')
         .onChange((showBackground: boolean) => {
           viewer.setEnvironment({ showBackground }).catch(ignoreRejection);
@@ -189,10 +201,11 @@ export function ViewerPage() {
       gui.add(params, 'testMeasure').name('Test measure (stub)');
       gui.add(params, 'testPin').name('Test pin (stub)');
 
-      // A failure here is shown by the "error" listener; a cancelled load is not a failure.
-      statusObj.model = params.model;
+      // Load initial model
+      const initialModel = MODELS[params.model];
+      statusObj.model = initialModel.title;
       renderStatus();
-      await viewer.load(MODELS[params.model].url, MODELS[params.model].options).catch(ignoreRejection);
+      await viewer.load(initialModel.url, initialModel.options).catch(ignoreRejection);
     }
 
     init().catch((err: unknown) => {
