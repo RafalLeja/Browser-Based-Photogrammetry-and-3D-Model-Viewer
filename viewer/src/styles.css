@@ -2813,6 +2813,215 @@ kbd {
   color: var(--text-2);
 }
 
+/* ---------- Condition report ---------- */
+
+.report {
+  min-height: 100vh;
+  background: var(--bg-alt);
+}
+
+.report-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px var(--gutter);
+  background: var(--nav-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.report-renderer {
+  position: fixed;
+  top: 0;
+  left: -20000px;
+}
+
+.report-sheet {
+  display: grid;
+  gap: 36px;
+  width: min(900px, calc(100% - 2 * var(--gutter)));
+  margin: 32px auto 64px;
+  padding: clamp(24px, 5vw, 56px);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 24px;
+  border-bottom: 2px solid var(--text);
+}
+
+.report-head h1 {
+  font-size: clamp(30px, 4vw, 40px);
+}
+
+.report-meta {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.report-meta div {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.report-meta dt {
+  color: var(--text-2);
+}
+
+.report-meta dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.report-section {
+  display: grid;
+  gap: 16px;
+}
+
+.report-section h2 {
+  font-size: 20px;
+}
+
+.report-sides {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.report-sides figure,
+.report-note figure {
+  position: relative;
+  margin: 0;
+}
+
+.report-sides img,
+.report-note img,
+.report-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--stage);
+}
+
+.report-sides figcaption {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.report-notes {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-note {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) 1fr;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  break-inside: avoid;
+}
+
+.report-note h3 {
+  margin: 2px 0 6px;
+  font-size: 17px;
+}
+
+.report-note p {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
+
+.report-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: -15px 0 0 -15px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--kind-note);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.report-marker[data-kind="detail"] {
+  background: var(--kind-detail);
+}
+
+.report-marker[data-kind="inscription"] {
+  background: var(--kind-inscription);
+}
+
+.report-marker[data-kind="damage"] {
+  background: var(--kind-damage);
+}
+
+.report-marker[data-kind="repair"] {
+  background: var(--kind-repair);
+}
+
+.report-foot {
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+@media (max-width: 640px) {
+  .report-note {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  .no-print,
+  .skip-link {
+    display: none !important;
+  }
+
+  .report {
+    background: #fff;
+  }
+
+  .report-sheet {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    color: #000;
+    background: #fff;
+  }
+
+  @page {
+    size: A4;
+    margin: 16mm;
+  }
+}
+
 /* ---------- Home: feature tiles with product images ---------- */
 
 .tile-copy {
