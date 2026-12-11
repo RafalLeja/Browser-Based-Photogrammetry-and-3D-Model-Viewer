@@ -4,6 +4,7 @@ import { AuthProvider, RequireCurator } from './auth';
 import { Shell } from './components/layout';
 import { CommandPalette } from './components/palette';
 import { ToastProvider } from './components/ui';
+import { ComparePage } from './pages/compare';
 import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
@@ -41,6 +42,7 @@ export default function App() {
             <Route path="/objects/:id/report" element={<ConditionReport />} />
             <Route element={<Shell footer={false} />}>
               <Route path="/objects/:id" element={<ObjectRoute />} />
+              <Route path="/compare" element={<ComparePage />} />
             </Route>
             <Route element={<Shell />}>
               <Route path="/" element={<Home />} />
