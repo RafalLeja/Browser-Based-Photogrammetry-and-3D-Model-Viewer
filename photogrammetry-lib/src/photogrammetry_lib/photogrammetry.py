@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import time
 from collections.abc import AsyncGenerator
 from enum import Enum
@@ -7,14 +8,42 @@ from pathlib import Path
 
 import pycolmap
 
+from .cameras import camera_groups, read_cameras
+from .cuda import dense_backend
 from .postprocess import main as make_web_model
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
 
 
 # Raise when a change makes old workspaces wrong to resume. 2: a coarser, less trimmed Poisson
-# mesh that postprocess.py turns into the web model, instead of the Blender bake.
-PIPELINE_VERSION = 2
+# mesh that postprocess.py turns into the web model, instead of the Blender bake. 3: cameras
+# shared per lens, affine-covariant SIFT with guided matching, and a lighter patch match.
+PIPELINE_VERSION = 3
+
+# COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
+# matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
+# them and all 19 with 1861 points with them. COLMAP's GPU SIFT has neither, so the CPU extracts.
+# At 2400 px (COLMAP's "high" preset) rather than its default 3200, a 12 MP phone photo takes 30%
+# less time: 41 statue photos gave 40,428 points against 40,836, all placed, as accurately.
+FEATURE_SIZE = 2400
+SIFT_OPTIONS = (
+    "--FeatureExtraction.use_gpu", "0",
+    "--FeatureExtraction.max_image_size", str(FEATURE_SIZE),
+    "--SiftExtraction.estimate_affine_shape", "1",
+    "--SiftExtraction.domain_size_pooling", "1",
+)  # fmt: skip
+
+# Patch match. COLMAP's defaults search as hard as its "extreme" quality preset; the search here
+# follows COLMAP's own speed-ups (its FAQ and "medium" preset): on 25 photos of a plush toy it
+# measured as much of the toy (44 against 43%) in 37% of the time. The geometric pass that checks
+# each depth against the other photos stays: it removes the noise.
+PATCH_MATCH = {
+    "max_image_size": 1200,
+    "window_step": 2,
+    "num_samples": 10,
+    "geom_consistency": 1,
+    "gpu_index": "0",
+}
 
 
 class PhotogrammetryStep(Enum):
@@ -92,12 +121,12 @@ class PhotogrammetryModel:
         else:
             self.reconstruction = pycolmap.Reconstruction(self.sparse_dir)
 
-        if pycolmap.get_num_cuda_devices() > 0:
-            self.device = "cuda"
-        else:
-            raise RuntimeError(
-                "No CUDA devices available for pycolmap. Please ensure that you have a compatible GPU and the necessary drivers installed."
-            )
+        # Patch match needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
+        # With the program, SIFT extraction (on the CPU, see SIFT_OPTIONS), matching and patch match
+        # run through it and the rest stays in pycolmap; the two read each other's files.
+        self.backend = dense_backend()
+        self.program = None if self.backend in (None, "pycolmap") else self.backend
+        self.device = "cuda" if self.backend == "pycolmap" else "cpu"
 
     def get_status(self):
         try:
@@ -129,16 +158,65 @@ class PhotogrammetryModel:
             if item.is_file():
                 shutil.copy(item, self.image_dir / item.name)
 
+    def run_program(self, command: str, *options: str) -> None:
+        """Runs a COLMAP command through its CUDA program; the output goes to the job log."""
+        self.wait_program(command, subprocess.Popen([self.program, command, *options]))
+
+    @staticmethod
+    def wait_program(command: str, process: subprocess.Popen) -> None:
+        if code := process.wait():
+            raise RuntimeError(
+                f"COLMAP's {command} stopped with exit code {code & 0xFFFFFFFF:#x} "
+                "(see the log above). If it stopped at once, this COLMAP build may not support the "
+                "GPU: 4.1 and newer need a GeForce RTX 20 series or newer, and older cards such as "
+                "the GTX 10 series need COLMAP 4.0.4."
+            )
+
     def extract_features(self):
-        pycolmap.extract_features(
-            database_path=self.database_path,
-            image_path=self.image_dir,
-            device=self.device,
-        )
+        # Photos from one camera and lens share one camera (see cameras.py). One extraction per
+        # group, as COLMAP sets cameras per run.
+        shared, alone = camera_groups(read_cameras(self.image_dir))
+        if shared:
+            print(f"{sum(map(len, shared))} photos share {len(shared)} camera(s): same size and lens.")
+        runs = [(names, True) for names in shared] + ([(alone, False)] if alone else [])
+        for names, single in runs:
+            if self.program:
+                image_list = self.output_dir / "image-list.txt"
+                image_list.write_text("\n".join(names) + "\n", encoding="utf-8")
+                self.run_program(
+                    "feature_extractor",
+                    "--database_path", str(self.database_path),
+                    "--image_path", str(self.image_dir),
+                    "--image_list_path", str(image_list),
+                    "--ImageReader.single_camera", "1" if single else "0",
+                    *SIFT_OPTIONS,
+                )  # fmt: skip
+                continue
+            extraction = pycolmap.FeatureExtractionOptions()
+            extraction.max_image_size = FEATURE_SIZE
+            extraction.sift.estimate_affine_shape = extraction.sift.domain_size_pooling = True
+            pycolmap.extract_features(
+                database_path=self.database_path,
+                image_path=self.image_dir,
+                image_names=names,
+                camera_mode=pycolmap.CameraMode.SINGLE if single else pycolmap.CameraMode.AUTO,
+                extraction_options=extraction,
+                device="cpu",
+            )
 
     def feature_matching(self):
+        if self.program:
+            self.run_program(
+                "exhaustive_matcher",
+                "--database_path", str(self.database_path),
+                "--FeatureMatching.guided_matching", "1",
+            )  # fmt: skip
+            return
+        options = pycolmap.FeatureMatchingOptions()
+        options.guided_matching = True
         pycolmap.match_exhaustive(
             database_path=self.database_path,
+            matching_options=options,
             device=self.device,
         )
 
@@ -172,16 +250,21 @@ class PhotogrammetryModel:
         )
 
     def patch_match(self):
+        if self.backend is None:
+            raise RuntimeError(
+                "Dense matching needs an NVIDIA GPU with CUDA: pycolmap built with CUDA, or COLMAP's "
+                "CUDA program through COLMAP_BIN or the PATH (see cuda.py)."
+            )
+
+        if self.program:
+            options = [f"--PatchMatchStereo.{key}={value}" for key, value in PATCH_MATCH.items()]
+            self.run_program("patch_match_stereo", "--workspace_path", str(self.dense_dir), *options)
+            return
+
         options = pycolmap.PatchMatchOptions()
-
-        options.max_image_size = 1200
-        options.geom_consistency = True
-        options.gpu_index = "0"
-
-        pycolmap.patch_match_stereo(
-            workspace_path=self.dense_dir,
-            options=options,
-        )
+        for key, value in PATCH_MATCH.items():
+            setattr(options, key, type(getattr(options, key))(value))
+        pycolmap.patch_match_stereo(workspace_path=self.dense_dir, options=options)
 
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"

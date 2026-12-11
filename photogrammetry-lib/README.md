@@ -4,10 +4,10 @@ End-to-end photogrammetry pipeline (COLMAP feature extraction → sparse and den
 
 ## Requirements
 
-- **GPU with CUDA** and working drivers — required by pycolmap; the pipeline fails fast if none is detected.
+- **NVIDIA GPU with CUDA** for patch match: pycolmap's own CUDA (its Linux wheels) or COLMAP's CUDA program (below); the pipeline stops before patch match without either.
 - **Python ≥ 3.13**.
-- **COLMAP Python bindings**: `pycolmap-cuda12` (Cython fork by Kristian Hillert). Used for feature extraction, matching, reconstruction, patch-match stereo, fusion, and meshing.
-- **COLMAP binary** (`colmap`) on `PATH`, built with CUDA. Texture mapping (`mesh_texturer`) has no Python bindings yet, so the CLI binary is used (`COLMAP_BIN`, or `colmap` on the PATH); without it the model keeps vertex colours. **Its version must match the `pycolmap` package version** — they share the database schema and dense workspace formats, and a version mismatch between the binary and the bindings can break the pipeline.
+- **COLMAP Python bindings**: `pycolmap`. Its wheels have CUDA only on Linux; elsewhere it runs on the CPU and COLMAP's program does SIFT extraction, matching and patch match (`cuda.py`).
+- **COLMAP binary** (`COLMAP_BIN`, or `colmap` on the PATH), built with CUDA. GeForce GTX 10 cards need COLMAP 4.0.4. Texture mapping (`mesh_texturer`) has no Python bindings yet, so the CLI binary is used (`COLMAP_BIN`, or `colmap` on the PATH); without it the model keeps vertex colours. **Its version must match the `pycolmap` package version** — they share the database schema and dense workspace formats, and a version mismatch between the binary and the bindings can break the pipeline.
 
   Check with:
 
