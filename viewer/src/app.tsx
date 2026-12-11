@@ -4,10 +4,10 @@ import { AuthProvider } from './auth';
 import { Shell } from './components/layout';
 import { CommandPalette } from './components/palette';
 import { ToastProvider } from './components/ui';
+import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
 import { Login, NotFound } from './pages/misc';
-import { Gallery } from './pages/gallery';
 import { Upload } from './pages/upload';
 import { ViewerPage } from './pages/viewerpage';
 import './styles.css';
@@ -31,9 +31,9 @@ export default function App() {
           <Routes>
             <Route element={<Shell />}>
               <Route path="/" element={<Home />} />
+              <Route path="/collection" element={<Gallery />} />
               <Route path="/guide" element={<Guide />} />
               <Route path="/login" element={<Login />} />
-              <Route path="/collection" element={<Gallery />} />
               <Route path="/upload" element={<Upload />} />
               <Route path="/viewer" element={<ViewerPage />} />
               <Route path="*" element={<NotFound />} />

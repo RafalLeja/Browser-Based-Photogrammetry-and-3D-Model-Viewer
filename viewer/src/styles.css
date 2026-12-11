@@ -1261,6 +1261,143 @@ textarea {
   text-align: center;
 }
 
+/* ---------- Collection ---------- */
+
+.toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+@media (max-width: 640px) {
+  .toolbar {
+    grid-template-columns: 1fr;
+  }
+}
+
+.result-count {
+  margin: 28px 0 16px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.card {
+  display: grid;
+  align-content: start; /* A taller card in the same row must not push this card's title down. */
+  gap: 14px;
+  color: var(--text);
+  border-radius: var(--radius);
+  transition: transform var(--base) var(--ease-out);
+}
+
+.card:hover {
+  text-decoration: none;
+  transform: translateY(-4px);
+}
+
+.card-media {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius);
+  background: radial-gradient(100% 100% at 50% 0%, #2c2c30 0%, #0b0b0d 75%);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.card-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition:
+    transform var(--slow) var(--ease-out),
+    opacity var(--base) var(--ease-out);
+}
+
+.card:hover .card-media img {
+  transform: scale(1.04);
+}
+
+/* The object turning: frames side by side in one image, stepped through while the card is pointed
+   at (or, on a touch screen, while it is in view). Over a cover, the cover fades out. */
+.card-turntable {
+  position: absolute;
+  inset: 0;
+  background-size: calc(var(--frames) * 100%) 100%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity var(--base) var(--ease-out);
+}
+
+.card:is(:hover, :focus-visible, [data-turning]) .card-turntable {
+  opacity: 1;
+  animation: card-turn calc(var(--frames) * 90ms) steps(var(--frames), jump-none) infinite;
+}
+
+.card:is(:hover, :focus-visible, [data-turning]) .card-media[data-turntable] img {
+  opacity: 0;
+}
+
+@keyframes card-turn {
+  to {
+    background-position-x: 100%;
+  }
+}
+
+.card-placeholder {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.card-placeholder svg {
+  width: 48px;
+  height: 48px;
+}
+
+.card-badges {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  gap: 6px;
+}
+
+.card-badges .badge {
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  backdrop-filter: blur(10px);
+}
+
+.card-body {
+  display: grid;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+.card-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
 /* ---------- Guide ---------- */
 
 .guide-grid {
