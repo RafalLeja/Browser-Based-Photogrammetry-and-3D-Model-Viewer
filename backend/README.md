@@ -56,12 +56,3 @@ uv run pytest
 
 See [docs/api.md](../docs/api.md) for the endpoints and [SECURITY.md](../SECURITY.md) for the
 security mechanisms.
-
-## First API (src/backend)
-
-The first API (models table, `/api/models`, Postgres) still lives in `src/backend/`. Create `.env`
-in the backend folder with `DB_USER` and `DB_PASSWORD`, then, from `backend/src`:
-
-```bash
-uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
-```

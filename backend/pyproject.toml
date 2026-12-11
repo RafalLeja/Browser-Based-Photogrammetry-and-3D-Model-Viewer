@@ -6,34 +6,29 @@ readme = "README.md"
 authors = [{ email = "rafal@leja.org.pl" }]
 requires-python = ">=3.13"
 dependencies = [
-  "fastapi>=0.165.0",
-  "photogrammetry-lib",
-  "psycopg2-binary>=2.9.13",
-  "psycopg[binary]>=3.3.9",
-  "pwdlib[argon2]>=0.4.2",
-  "python-dotenv>=1.2.4",
-  "python-multipart>=0.0.34",
-  "sqlalchemy>=2.1.9",
-  "uvicorn[standard]>=0.54.0",
+    "fastapi>=0.165.0",
+    "photogrammetry-lib",
+    "psycopg[binary]>=3.3.9",
+    "pwdlib[argon2]>=0.4.2",
+    "python-dotenv>=1.2.4",
+    "python-multipart>=0.0.34",
+    "sqlalchemy>=2.1.8",
+    "uvicorn[standard]>=0.54.0",
 ]
 
 [dependency-groups]
 dev = [
-  "httpx>=0.28.1",
-  "pytest>=9.2.0",
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
 ]
 
-[project.scripts]
-backend = "backend:main"
-
-[build-system]
-requires = ["uv_build>=0.13.5,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+# The API runs from this folder (`uvicorn app.main:app`), so it is not built as a package.
+package = false
 
 [tool.uv.sources]
 photogrammetry-lib = { path = "../photogrammetry-lib", editable = true }
 
 [tool.pytest.ini_options]
-# The Vitrine API (app/) runs from this folder: `uv run uvicorn app.main:app`.
 pythonpath = ["."]
 testpaths = ["tests"]
