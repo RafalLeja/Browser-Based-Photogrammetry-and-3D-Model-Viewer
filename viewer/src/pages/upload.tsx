@@ -346,7 +346,7 @@ export function Upload() {
                       to={`/viewer?model=${encodeURIComponent(job.modelId)}`}
                       className="btn-show-model"
                     >
-                      Show Model →
+                      Show Model
                     </Link>
                   ) : (
                     <span className="job-time">{job.createdAt}</span>

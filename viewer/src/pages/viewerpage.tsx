@@ -120,7 +120,6 @@ export function ViewerPage() {
             id: m.id,
             title: m.title,
             url: m.modelUrl,
-            options: { format: 'ply', up: COLMAP_UP },
           }));
         }
       } catch (err) {
