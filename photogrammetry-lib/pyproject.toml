@@ -7,6 +7,9 @@ authors = [{ email = "rafal@leja.org.pl" }]
 requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.3",
+    "onnxruntime>=1.32; sys_platform != 'win32'",  # the object outlines (vision.py)
+    # The same on Windows, plus DirectML: any DirectX 12 GPU (NVIDIA, AMD, Intel), no CUDA needed.
+    "onnxruntime-directml>=1.24.4; sys_platform == 'win32'",
     "plyfile>=1.1",
     "pycolmap>=4.2.1",  # CUDA comes from COLMAP's own program where pycolmap has none (cuda.py)
     "scipy>=1.16",

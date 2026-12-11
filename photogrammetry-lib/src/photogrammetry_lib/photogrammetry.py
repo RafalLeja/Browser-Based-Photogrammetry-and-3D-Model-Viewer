@@ -14,13 +14,16 @@ from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import main as make_web_model
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
 from .storage import get_output_directory
+from .views import choose_views, keep_views
+from .vision import write_subject_masks
 
 
 # Raise when a change makes old workspaces wrong to resume. 2: a coarser, less trimmed Poisson
 # mesh that postprocess.py turns into the web model, instead of the Blender bake. 3: cameras
 # shared per lens, affine-covariant SIFT with guided matching, and a lighter patch match.
-# 4: the unchanging background hidden when a still camera watched the object turn.
-PIPELINE_VERSION = 4
+# 4: the unchanging background hidden when a still camera watched the object turn. 5: object
+# outlines, and dense matching on the sharpest of the photos taken from one spot.
+PIPELINE_VERSION = 5
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
 # matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
@@ -38,7 +41,8 @@ SIFT_OPTIONS = (
 # Patch match. COLMAP's defaults search as hard as its "extreme" quality preset; the search here
 # follows COLMAP's own speed-ups (its FAQ and "medium" preset): on 25 photos of a plush toy it
 # measured as much of the toy (44 against 43%) in 37% of the time. The geometric pass that checks
-# each depth against the other photos stays: it removes the noise.
+# each depth against the other photos stays: it removes the noise. 1200 px: seen larger, a plush
+# toy's fur looks different from every side and stops matching (views.py).
 PATCH_MATCH = {
     "max_image_size": 1200,
     "window_step": 2,
@@ -56,11 +60,12 @@ class PhotogrammetryStep(Enum):
     SPARSE_RECONSTRUCTION = 5
     EXPORT_SPARSE_MODEL = 6
     UNDISTORTION = 7
-    PATCH_MATCHING = 8
-    STEREO_FUSION = 9
-    POISSON_MESHING = 10
-    EXPORT_DENSE_MODEL = 11
-    FINISHED = 12
+    VIEW_SELECTION = 8
+    PATCH_MATCHING = 9
+    STEREO_FUSION = 10
+    POISSON_MESHING = 11
+    EXPORT_DENSE_MODEL = 12
+    FINISHED = 13
 
 
 class PhotogrammetryModel:
@@ -93,6 +98,7 @@ class PhotogrammetryModel:
             PhotogrammetryStep.SPARSE_RECONSTRUCTION: self.sparse_reconstruction,
             PhotogrammetryStep.EXPORT_SPARSE_MODEL: self.export_sparse_model,
             PhotogrammetryStep.UNDISTORTION: self.undistort_images,
+            PhotogrammetryStep.VIEW_SELECTION: self.select_views,
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
@@ -130,6 +136,8 @@ class PhotogrammetryModel:
         self.program = None if self.backend in (None, "pycolmap") else self.backend
         self.device = "cuda" if self.backend == "pycolmap" else "cpu"
         self.mask_dir = self.output_dir / "masks"  # still camera: what never moves (masks.py)
+        self.outline_dir = self.dense_dir / "masks"  # the object's outline, for fusion (vision.py)
+        self.alpha_dir = self.dense_dir / "alpha"  # the same outline, soft, for Gaussian splats
 
     def get_status(self):
         try:
@@ -274,6 +282,26 @@ class PhotogrammetryModel:
             image_path=self.image_dir,
         )
 
+    def outline_subject(self, names: list[str]) -> None:
+        """Masks the background in the undistorted photos, when the outline model can run (vision.py)."""
+        try:
+            masked = write_subject_masks(self.dense_dir / "images", self.outline_dir, self.alpha_dir, names)
+        except Exception as error:  # the outlines make a cleaner model; it works without them
+            for folder in (self.outline_dir, self.alpha_dir):
+                shutil.rmtree(folder, ignore_errors=True)  # partial outlines would hide parts of the object
+            print(f"The object could not be outlined, so the background stays in ({error}).")
+            return
+        print(f"Outlined the object in {masked} photos: the floor and the room stay out of the model.")
+
+    def select_views(self):
+        """The photos dense matching uses (views.py), outlined."""
+        names = choose_views(self.dense_dir)
+        photos = sum(1 for p in (self.dense_dir / "images").iterdir() if p.is_file())
+        if len(names) < photos:
+            print(f"Dense matching uses the sharpest {len(names)} of {photos} photos: the others repeat a view.")
+        keep_views(self.dense_dir, names)
+        self.outline_subject(names)
+
     def patch_match(self):
         if self.backend is None:
             raise RuntimeError(
@@ -293,12 +321,16 @@ class PhotogrammetryModel:
 
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"
+        options = pycolmap.StereoFusionOptions()
+        if self.outline_dir.is_dir():
+            options.mask_path = str(self.outline_dir)
 
         pycolmap.stereo_fusion(
             workspace_path=self.dense_dir,
             output_path=self.fused_path,
             input_type="geometric",
             output_type="ply",
+            options=options,
         )
         if ply_vertex_count(self.fused_path) == 0:  # Poisson meshing would crash on it
             raise RuntimeError(
