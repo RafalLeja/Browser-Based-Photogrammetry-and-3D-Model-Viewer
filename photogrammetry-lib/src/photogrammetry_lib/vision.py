@@ -1,10 +1,15 @@
-"""A vision model that runs on any computer: the object's outline.
+"""Vision models that run on any computer: the object's outline, and the depth seen in one photo.
 
-A small, openly licensed network runs with ONNX Runtime: on the CPU everywhere, or on a GPU
+Two small, openly licensed networks run with ONNX Runtime: on the CPU everywhere, or on a GPU
 where the installed ONNX Runtime offers one (CUDA, DirectML, CoreML).
 - BiRefNet-lite (MIT; Zheng et al. 2024, "Bilateral Reference for High-Resolution Dichotomous
   Image Segmentation") outlines the object, like a phone's subject cut-out. The masks keep the
   floor and the room out of the dense cloud, and let Gaussian splats learn the object alone.
+- Depth Anything 3 Mono Large (Apache-2.0; Lin et al. 2025, "Depth Anything 3: Recovering the
+  Visual Space from Any Views") estimates relative depth from a single photo. Fitted to patch
+  match's depth it fills the holes patch match leaves (depth.py); fitted to COLMAP's sparse points
+  it stands in for patch match, which needs CUDA. Of the depth models tried on a statue's photos,
+  it came closest to patch match's own depth.
 
 Each model is downloaded once into MODELS_DIR, pinned to a revision and checked by its SHA-256.
 """
@@ -22,11 +27,12 @@ from scipy.special import expit
 
 
 MODELS_DIR = Path(os.environ.get("VITRINE_MODELS_DIR") or Path.home() / ".bbpa3mv" / "models")
-MEAN = np.array([0.485, 0.456, 0.406], np.float32)  # ImageNet, as the network was trained
+MEAN = np.array([0.485, 0.456, 0.406], np.float32)  # ImageNet, as both networks were trained
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 # Fastest first; ONNX Runtime offers only those it was built with, and always the CPU.
 PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider", "CoreMLExecutionProvider", "CPUExecutionProvider")
 MASK_SIZE = 1024  # BiRefNet's fixed input
+DEPTH_SIZE = (504, 378)  # width and height that the depth model's export takes: landscape only
 MIN_SUBJECT = 0.005  # a mask with less of the photo found no object: the photo stays unmasked
 
 
@@ -41,6 +47,13 @@ SEGMENTER = Model(
     "birefnet-lite.onnx",
     "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx",
     "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
+)
+# ohaiibuzzle's ONNX export with int8 weights (431 MB): as close to patch match as the full 1.3 GB
+# model, and four times faster on a 4 GB GPU, where the full one does not fit.
+DEPTH = Model(
+    "da3mono-large-int8.onnx",
+    "https://huggingface.co/ohaiibuzzle/DA3-ONNX/resolve/9a652222e52fb5fff14cffe1347271a766dee88f/da3mono_l_504x378_int8.onnx",
+    "416ba24136fb69e2a11298fdae1ecab78e1468bd3982386551027d4048c5d2b9",
 )
 
 
@@ -112,6 +125,26 @@ def subject_mask(net, rgb: np.ndarray) -> np.ndarray:  # net: an InferenceSessio
     """How sure (0..1) the network is that each pixel shows the object, at the photo's size."""
     logits = net.run(None, {"input_image": network_input(rgb, MASK_SIZE, MASK_SIZE)})[0][0, 0]
     return np.clip(resize(expit(logits), *rgb.shape[:2]), 0, 1)
+
+
+def relative_depth(net, rgb: np.ndarray) -> np.ndarray:  # net: an InferenceSession
+    """Relative inverse depth (bigger is nearer, in no particular unit), in the photo's proportions.
+
+    The network takes one landscape size, so a portrait photo is turned on its side, and the photo
+    is fitted inside it with a border, keeping its proportions.
+    """
+    portrait = rgb.shape[0] > rgb.shape[1]
+    if portrait:
+        rgb = np.ascontiguousarray(np.rot90(rgb))
+    width, height = DEPTH_SIZE
+    scale = min(width / rgb.shape[1], height / rgb.shape[0])
+    inner_width, inner_height = max(1, round(rgb.shape[1] * scale)), max(1, round(rgb.shape[0] * scale))
+    left, top = (width - inner_width) // 2, (height - inner_height) // 2
+    feed = np.zeros((1, 3, height, width), np.float32)  # the border: the mean colour, once normalised
+    feed[..., top : top + inner_height, left : left + inner_width] = network_input(rgb, inner_width, inner_height)
+    depth = net.run(["depth"], {"image": feed})[0].reshape(height, width)  # farther is bigger
+    disparity = 1 / np.maximum(depth[top : top + inner_height, left : left + inner_width], 1e-6)
+    return np.ascontiguousarray(np.rot90(disparity, -1)) if portrait else disparity
 
 
 def write_subject_masks(image_dir: Path, mask_dir: Path, alpha_dir: Path, names: list[str] | None = None) -> int:

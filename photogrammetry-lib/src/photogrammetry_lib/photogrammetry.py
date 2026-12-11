@@ -10,6 +10,7 @@ import pycolmap
 
 from .cameras import camera_groups, read_cameras
 from .cuda import dense_backend
+from .depth import complete_depth_maps, write_depth_maps
 from .masks import drop_still_matches, write_still_camera_masks
 from .postprocess import main as make_web_model
 from .postprocess import ply_vertex_count, poisson_depth, read_ply
@@ -22,8 +23,9 @@ from .vision import write_subject_masks
 # mesh that postprocess.py turns into the web model, instead of the Blender bake. 3: cameras
 # shared per lens, affine-covariant SIFT with guided matching, and a lighter patch match.
 # 4: the unchanging background hidden when a still camera watched the object turn. 5: object
-# outlines, and dense matching on the sharpest of the photos taken from one spot.
-PIPELINE_VERSION = 5
+# outlines, and dense matching on the sharpest of the photos taken from one spot. 6: depth from
+# single photos without CUDA, and small gaps in patch match's depth filled from it.
+PIPELINE_VERSION = 6
 
 # COLMAP's advice for more matches: affine-covariant SIFT with domain size pooling, then guided
 # matching. On 19 speaker photos taken 20-40 degrees apart, 13 were placed with 376 points without
@@ -62,10 +64,11 @@ class PhotogrammetryStep(Enum):
     UNDISTORTION = 7
     VIEW_SELECTION = 8
     PATCH_MATCHING = 9
-    STEREO_FUSION = 10
-    POISSON_MESHING = 11
-    EXPORT_DENSE_MODEL = 12
-    FINISHED = 13
+    DEPTH_COMPLETION = 10
+    STEREO_FUSION = 11
+    POISSON_MESHING = 12
+    EXPORT_DENSE_MODEL = 13
+    FINISHED = 14
 
 
 class PhotogrammetryModel:
@@ -100,6 +103,7 @@ class PhotogrammetryModel:
             PhotogrammetryStep.UNDISTORTION: self.undistort_images,
             PhotogrammetryStep.VIEW_SELECTION: self.select_views,
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
+            PhotogrammetryStep.DEPTH_COMPLETION: self.complete_depth,
             PhotogrammetryStep.STEREO_FUSION: self.stereo_fusion,
             PhotogrammetryStep.POISSON_MESHING: self.poisson_meshing,
             PhotogrammetryStep.EXPORT_DENSE_MODEL: self.export_model,
@@ -131,7 +135,9 @@ class PhotogrammetryModel:
 
         # Patch match needs CUDA: in pycolmap itself, or in COLMAP's own program (see cuda.py).
         # With the program, SIFT extraction (on the CPU, see SIFT_OPTIONS), matching and patch match
-        # run through it and the rest stays in pycolmap; the two read each other's files.
+        # run through it and the rest stays in pycolmap; the two read each other's files. Without
+        # CUDA every step runs on the CPU, and depth from single photos replaces patch match (see
+        # depth.py).
         self.backend = dense_backend()
         self.program = None if self.backend in (None, "pycolmap") else self.backend
         self.device = "cuda" if self.backend == "pycolmap" else "cpu"
@@ -304,10 +310,14 @@ class PhotogrammetryModel:
 
     def patch_match(self):
         if self.backend is None:
-            raise RuntimeError(
-                "Dense matching needs an NVIDIA GPU with CUDA: pycolmap built with CUDA, or COLMAP's "
-                "CUDA program through COLMAP_BIN or the PATH (see cuda.py)."
-            )
+            made = write_depth_maps(self.dense_dir, self.alpha_dir if self.alpha_dir.is_dir() else None)
+            if made < 2:
+                raise RuntimeError(
+                    "Depth could not be estimated: too few photos share enough points. Take more "
+                    "photos with more overlap (see the capture guide)."
+                )
+            print(f"No CUDA GPU, so depth comes from Depth Anything: {made} photos have depth maps.")
+            return
 
         if self.program:
             options = [f"--PatchMatchStereo.{key}={value}" for key, value in PATCH_MATCH.items()]
@@ -319,11 +329,27 @@ class PhotogrammetryModel:
             setattr(options, key, type(getattr(options, key))(value))
         pycolmap.patch_match_stereo(workspace_path=self.dense_dir, options=options)
 
+    def complete_depth(self):
+        """Fills the holes patch match left on the object with Depth Anything's depth (depth.py)."""
+        if self.backend is None:
+            return  # all the depth already comes from Depth Anything
+        try:
+            filled = complete_depth_maps(self.dense_dir, self.alpha_dir if self.alpha_dir.is_dir() else None)
+        except Exception as error:  # the holes stay, as before
+            print(f"The holes in the depth could not be filled ({error}).")
+            return
+        print(f"Filled {filled:.0%} of the object's pixels that patch match left without depth.")
+
     def stereo_fusion(self):
         self.fused_path = self.dense_dir / "fused.ply"
         options = pycolmap.StereoFusionOptions()
         if self.outline_dir.is_dir():
             options.mask_path = str(self.outline_dir)
+        if self.backend is None:
+            # Depth from single photos: a point needs 3 photos that agree, not 5. Looser depth or
+            # normal limits only let in noise, which coarsens the Poisson depth (tried on Jake: 0.05
+            # and 25° gave depth 6 and a bulky shape; COLMAP's 0.01 and 10° gave depth 7).
+            options.min_num_pixels = 3
 
         pycolmap.stereo_fusion(
             workspace_path=self.dense_dir,
