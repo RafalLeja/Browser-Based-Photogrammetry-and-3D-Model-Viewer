@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The API and end-to-end jobs run once their tests are on the branch, so this same file can come
+# with any pull request without failing on the parts that are not merged yet.
+
+jobs:
+  backend:
+    name: API tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - id: tests
+        run: echo "found=$(test -d tests && echo yes)" >> "$GITHUB_OUTPUT"
+      - if: steps.tests.outputs.found == 'yes'
+        uses: astral-sh/setup-uv@v6
+      - if: steps.tests.outputs.found == 'yes'
+        run: uv sync --frozen
+      - if: steps.tests.outputs.found == 'yes'
+        run: uv run pytest -q
+
+  pipeline:
+    name: Pipeline tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: photogrammetry-lib
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - run: uv run pytest -q
+
+  web:
+    name: Frontend and viewer
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: viewer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-latest
+    needs: [backend, web]
+    defaults:
+      run:
+        working-directory: viewer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true # the showcase models are stored with Git LFS
+      - id: tests
+        run: echo "found=$(test -d e2e && echo yes)" >> "$GITHUB_OUTPUT"
+      - if: steps.tests.outputs.found == 'yes'
+        uses: astral-sh/setup-uv@v6
+      - if: steps.tests.outputs.found == 'yes'
+        run: uv sync --frozen
+        working-directory: backend
+      - if: steps.tests.outputs.found == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: viewer/package-lock.json
+      - if: steps.tests.outputs.found == 'yes'
+        run: npm ci
+      - if: steps.tests.outputs.found == 'yes'
+        run: npx playwright install --with-deps chromium
+      - if: steps.tests.outputs.found == 'yes'
+        run: npx playwright test
+      - if: failure() && steps.tests.outputs.found == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: viewer/playwright-report
+          retention-days: 7
