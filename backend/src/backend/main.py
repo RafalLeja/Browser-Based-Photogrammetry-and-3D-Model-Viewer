@@ -72,11 +72,9 @@ async def start_pipeline(
 
     async def event_stream():
         try:
-            # Unikalne ID zapobiega nadpisaniu pliku przy takiej samej nazwie obiektu
             model_id = f"{safe_filename(object_name)}_{uuid.uuid4().hex[:6]}"
-            output_ply = MODELS_DIR / f"{model_id}.ply"
+            output_glb = MODELS_DIR / f"{model_id}.glb"
 
-            # Kopiujemy pierwsze zdjęcie jako miniaturkę do galerii
             thumbnail_url = None
             if saved_images:
                 first_img = saved_images[0]
@@ -87,7 +85,7 @@ async def start_pipeline(
                 )
 
             yield f"data: {json.dumps({'step': 'INIT', 'label': 'Initializing model', 'progress': 5})}\n\n"
-            model = await asyncio.to_thread(PhotogrammetryModel, temp_dir, output_ply)
+            model = await asyncio.to_thread(PhotogrammetryModel, temp_dir, output_glb)
 
             yield f"data: {json.dumps({'step': PhotogrammetryStep.LOADING.name, 'label': format_step_label(PhotogrammetryStep.LOADING.name), 'progress': 10})}\n\n"
 
@@ -114,13 +112,12 @@ async def start_pipeline(
             yield f"data: {json.dumps({'step': 'EXPORTING', 'label': 'Exporting model', 'progress': 95})}\n\n"
             await asyncio.to_thread(model.export_model)
 
-            # Zapis wygenerowanego modelu do bazy danych
             db = SessionLocal()
             try:
                 new_model = ModelDB(
                     id=model_id,
                     title=object_name.strip() or "Untitled Model",
-                    file_url=f"http://localhost:8000/files/models/{model_id}.ply",
+                    file_url=f"http://localhost:8000/files/models/{model_id}.glb",
                     thumbnail_url=thumbnail_url,
                     tags=["Photogrammetry", "3D Scan"],
                     created_at=datetime.utcnow(),
