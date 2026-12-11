@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import type { EnvironmentOptions, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Viewer, ViewState } from '../index';
+import type { EnvironmentOptions, LengthUnit, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
 import type { SplatControls } from '../components/splat-stage';
@@ -93,6 +93,18 @@ const SHORTCUTS: [string, string][] = [
   ['?', 'This list'],
 ];
 
+const UNIT_KEY = 'vitrine.lengthUnit';
+
+/** The length unit a visitor chose last time, kept in this browser. */
+function storedUnit(): LengthUnit {
+  try {
+    const value = localStorage.getItem(UNIT_KEY);
+    return value === 'm' || value === 'cm' || value === 'mm' ? value : 'auto';
+  } catch {
+    return 'auto'; // Storage can be blocked; the default is fine.
+  }
+}
+
 export function ViewerPage() {
   const { id } = useParams();
   const objectId = Number(id);
@@ -112,6 +124,7 @@ export function ViewerPage() {
   const [tab, setTab] = useState<Tab>('overview');
   const [tool, setToolState] = useState<Tool>('orbit');
   const [measurements, setMeasurements] = useState<Measurement[]>([]);
+  const [lengthUnit, setLengthUnit] = useState<LengthUnit>(storedUnit);
   const [activePin, setActivePin] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftPin | null>(null);
   const [noteFilter, setNoteFilter] = useState<NoteFilter>('all');
@@ -355,6 +368,14 @@ export function ViewerPage() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
+  /** Saves metres per model unit, with the overall dimensions it gives; null forgets both. */
+  async function saveScale(scale: number | null) {
+    const size = info?.size;
+    const dimensions = scale && size ? (size.map((v) => Math.round(v * scale * 10000) / 10) as Vec3) : null;
+    object.setData(await api.updateObject(objectId, { unit_scale: scale, dimensions_mm: dimensions }));
+    toast(scale ? 'Real size saved: measurements now read in real units' : 'Real size forgotten', 'check');
+  }
+
   async function saveImage() {
     if (!viewer) return;
     save(await viewer.screenshot({ type: 'image/png' }), 'png');
@@ -364,8 +385,9 @@ export function ViewerPage() {
     if (!viewer || !object.data) return;
     setExporting(format);
     try {
-      // 3D printers read STL coordinates as millimetres; a true-to-scale model is in metres.
-      const scale = format === 'stl' && object.data.dimensions_mm ? 1000 : 1;
+      // In real units when the size is known: millimetres for 3D printers (STL), metres for OBJ.
+      const metres = object.data.unit_scale;
+      const scale = metres ? (format === 'stl' ? metres * 1000 : metres) : 1;
       save(await viewer.exportModel(format, { scale }), format);
     } catch (err) {
       toast(err instanceof Error ? err.message.replace('[viewer] ', '') : 'Export failed', 'alert');
@@ -458,7 +480,7 @@ export function ViewerPage() {
   }
 
   const data = object.data;
-  const trueScale = Boolean(data?.dimensions_mm);
+  const units: Units = { scale: data?.unit_scale ?? null, unit: lengthUnit };
   const hint =
     tool === 'measure' ? 'Click two points on the model · Esc to stop' : tool === 'annotate' ? 'Click the surface to place a note · Esc to stop' : null;
   const cite = data ? citation(data, `${location.origin}/objects/${data.id}`) : null;
@@ -471,7 +493,8 @@ export function ViewerPage() {
             url={data.model_url}
             format={data.model_format}
             up={data.up}
-            trueScale={trueScale}
+            unitScale={units.scale}
+            unit={lengthUnit}
             label={data.alt_text ? `3D view of ${data.title}: ${data.alt_text}` : `3D view of ${data.title}`}
             environment={environmentOptions(DEFAULT_LIGHT)}
             autoRotate={autoRotate}
@@ -688,7 +711,17 @@ export function ViewerPage() {
             <MeasurePanel
               measurements={measurements}
               active={tool === 'measure'}
-              trueScale={trueScale}
+              units={units}
+              size={info?.size ?? null}
+              onUnit={(unit) => {
+                setLengthUnit(unit);
+                try {
+                  localStorage.setItem(UNIT_KEY, unit);
+                } catch {
+                  // Not kept in this browser; it still applies now.
+                }
+              }}
+              onScale={curator ? saveScale : undefined}
               onStart={() => setTool(tool === 'measure' ? 'orbit' : 'measure')}
               onUndo={() => viewer?.undoMeasurement()}
               onClear={() => viewer?.clearMeasurements()}
@@ -712,7 +745,7 @@ export function ViewerPage() {
               backend={viewer?.backend ?? null}
               renderMode={renderMode}
               dimensions={dimensions}
-              trueScale={trueScale}
+              units={units}
               onRenderMode={setRenderMode}
               onDimensions={setDimensions}
             />

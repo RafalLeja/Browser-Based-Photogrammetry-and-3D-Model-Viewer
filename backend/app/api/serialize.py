@@ -33,6 +33,8 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         splat_url=f"{API}/objects/{obj.id}/splats?v={model_version}" if obj.splat_path else None,
         up=obj.up,
         dimensions_mm=obj.dimensions_mm,
+        # Objects from before unit_scale: real dimensions meant a model in metres.
+        unit_scale=obj.unit_scale if obj.unit_scale is not None else (1.0 if obj.dimensions_mm else None),
         triangles=obj.triangles,
         file_size=obj.file_size,
         thumbnail_url=f"{API}/objects/{obj.id}/thumbnail?v={version}" if obj.thumbnail_path else None,

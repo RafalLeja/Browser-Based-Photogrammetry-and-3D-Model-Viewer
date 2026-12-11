@@ -53,6 +53,19 @@ def test_curator_edits_metadata_and_text_is_cleaned(curator: TestClient, worker:
     assert curator.patch(f"/api/v1/objects/{object_id}", json={"up": [0, 1]}).status_code == 422
 
 
+def test_the_real_size_is_set_from_a_known_length_and_can_be_cleared(curator: TestClient, worker: Worker) -> None:
+    object_id = publish(curator, worker, "Vase")
+    url = f"/api/v1/objects/{object_id}"
+    assert curator.get(url).json()["unit_scale"] is None  # the demo scan has no real size
+    assert curator.patch(url, json={"unit_scale": 0.25}).json()["unit_scale"] == 0.25
+    assert curator.patch(url, json={"unit_scale": 0}).status_code == 422
+    assert curator.patch(url, json={"unit_scale": -1}).status_code == 422
+    assert curator.patch(url, json={"title": "Vase"}).json()["unit_scale"] == 0.25  # other edits keep it
+    assert curator.patch(url, json={"unit_scale": None}).json()["unit_scale"] is None
+    # Objects from before unit_scale: real dimensions meant the model was scaled to metres.
+    assert curator.patch(url, json={"dimensions_mm": [100, 200, 300]}).json()["unit_scale"] == 1.0
+
+
 def test_delete_removes_the_object_and_its_annotations(curator: TestClient, worker: Worker) -> None:
     object_id = publish(curator, worker, "Vase")
     curator.post(f"/api/v1/objects/{object_id}/annotations", json=PIN)

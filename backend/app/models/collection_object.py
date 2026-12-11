@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base, utcnow
@@ -25,6 +25,9 @@ class CollectionObject(Base):
     # The model's own up direction when it is not +Y up (raw COLMAP output).
     up: Mapped[list[float] | None] = mapped_column(JSON, nullable=True)
     dimensions_mm: Mapped[list[float] | None] = mapped_column(JSON, nullable=True)
+    # Metres per model unit, so the ruler reads real lengths: 1 when the pipeline scaled the model to a
+    # known height, or set by a curator from a known length on it. None: the real size is not known.
+    unit_scale: Mapped[float | None] = mapped_column(Float, nullable=True)
     triangles: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)

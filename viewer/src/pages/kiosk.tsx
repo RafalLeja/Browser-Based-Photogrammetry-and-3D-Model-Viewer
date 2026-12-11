@@ -138,7 +138,7 @@ export function Kiosk() {
           url={object.model_url}
           format={object.model_format}
           up={object.up}
-          trueScale={Boolean(object.dimensions_mm)}
+          unitScale={object.unit_scale}
           label={object.alt_text ? `3D view of ${object.title}: ${object.alt_text}` : `3D view of ${object.title}`}
           autoRotate
           onViewer={setViewer}

@@ -98,7 +98,7 @@ export function Embed() {
           url={data.model_url}
           format={data.model_format}
           up={data.up}
-          trueScale={Boolean(data.dimensions_mm)}
+          unitScale={data.unit_scale}
           label={`3D view of ${data.title}`}
           environment={environmentOptions(DEFAULT_LIGHT)}
           autoRotate={params.get('autorotate') === '1'}

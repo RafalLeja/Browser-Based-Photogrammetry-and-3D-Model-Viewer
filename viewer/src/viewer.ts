@@ -15,7 +15,8 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { dimensionEdges, distance, easeInOutCubic, formatLength, isViewState, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { dimensionEdges, distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { formatQuantity, METRES, type Units } from './units';
 import { disposeModel, measureModel, modelStats, orientUp, plyObject, prepareModel } from './model';
 import { Overlay, type MeasureView, type PinView, type ScreenPoint } from './overlay';
 import { ContactShadow } from './shadow';
@@ -131,7 +132,7 @@ class ViewerImpl implements Viewer {
   /** The loaded model inside modelRoot. Pins and measurements live in its coordinates. */
   private model: THREE.Object3D | null = null;
   private modelBox = new THREE.Box3();
-  private trueScale = true;
+  private currentUnits: Units = { ...METRES };
   private lightDistance = DEFAULT_LIGHT_DISTANCE;
   /** Bounding sphere of the current model; null until the first load(). */
   private modelSphere: THREE.Sphere | null = null;
@@ -361,7 +362,8 @@ class ViewerImpl implements Viewer {
     this.model = model;
     this.modelBox = box.clone();
     this.boxHelper.box.copy(box);
-    this.trueScale = options?.trueScale ?? true;
+    if (options?.unitScale !== undefined) this.setUnits({ scale: options.unitScale });
+    else if (options?.trueScale !== undefined) this.setUnits({ scale: options.trueScale ? 1 : null });
     this.applyRenderMode(this.mode);
 
     const size = box.getSize(new THREE.Vector3());
@@ -403,6 +405,16 @@ class ViewerImpl implements Viewer {
     const { center, radius } = this.modelSphere;
     const distanceToFit = fitDistance(radius, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect);
     this.setView({ position: toVec3(center.clone().addScaledVector(unit, distanceToFit)), target: toVec3(center) }, options);
+  }
+
+  get units(): Units {
+    return { ...this.currentUnits };
+  }
+
+  setUnits(units: Partial<Units>): void {
+    const scale = units.scale === undefined ? this.currentUnits.scale : units.scale;
+    this.currentUnits = { scale: scale !== null && scale > 0 && Number.isFinite(scale) ? scale : null, unit: units.unit ?? this.currentUnits.unit };
+    this.needsRender = true;
   }
 
   get renderMode(): RenderMode {
@@ -979,7 +991,7 @@ class ViewerImpl implements Viewer {
       id: m.id,
       a: this.project(this.toWorld(m.start)),
       b: this.project(this.toWorld(m.end)),
-      label: formatLength(m.distance, this.trueScale),
+      label: this.length(m.distance),
     }));
     if (this.showDimensions && this.model) {
       const edges = dimensionEdges(toVec3(this.modelBox.min), toVec3(this.modelBox.max), toVec3(this.camera.position));
@@ -988,7 +1000,7 @@ class ViewerImpl implements Viewer {
           id: `dimension-${id}`,
           a: this.project(new THREE.Vector3(...start)),
           b: this.project(new THREE.Vector3(...end)),
-          label: formatLength(distance(start, end), this.trueScale),
+          label: this.length(distance(start, end)),
           kind: 'dimension',
         });
       }
@@ -1000,11 +1012,16 @@ class ViewerImpl implements Viewer {
         id: 'pending',
         a,
         b: this.project(this.toWorld(end)),
-        label: this.hoverPoint ? formatLength(distance(this.pendingStart, this.hoverPoint), this.trueScale) : '',
+        label: this.hoverPoint ? this.length(distance(this.pendingStart, this.hoverPoint)) : '',
         pending: true,
       });
     }
     this.overlay.render(pins, measures);
+  }
+
+  /** A length in model units, written in the current units. */
+  private length(value: number): string {
+    return formatQuantity(value, 'length', this.currentUnits);
   }
 
   private project(world: THREE.Vector3): ScreenPoint {

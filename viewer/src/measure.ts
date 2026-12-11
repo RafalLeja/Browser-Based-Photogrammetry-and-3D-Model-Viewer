@@ -6,19 +6,6 @@ export function distance(a: Vec3, b: Vec3): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-/**
- * A length in metres as people read it: millimetres below 1 cm, centimetres below 1 m,
- * metres above. `trueScale` false means the model has no real size yet, so plain units.
- */
-export function formatLength(metres: number, trueScale = true): string {
-  if (!Number.isFinite(metres)) return '–';
-  if (!trueScale) return `${metres.toPrecision(3)} units`;
-  const abs = Math.abs(metres);
-  if (abs < 0.01) return `${(metres * 1000).toFixed(1)} mm`;
-  if (abs < 1) return `${(metres * 100).toFixed(1)} cm`;
-  return `${metres.toFixed(2)} m`;
-}
-
 /** Smooth start and stop for camera flights, t from 0 to 1. */
 export function easeInOutCubic(t: number): number {
   const c = Math.min(Math.max(t, 0), 1);

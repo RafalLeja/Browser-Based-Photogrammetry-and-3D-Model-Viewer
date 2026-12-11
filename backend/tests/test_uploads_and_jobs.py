@@ -131,6 +131,21 @@ def test_the_photoreal_view_is_optional_and_never_outlives_its_model(
     assert curator.get(url).json()["splat_url"] is None
 
 
+def test_a_model_scaled_to_a_known_height_is_in_metres(curator: TestClient, worker: Worker, settings) -> None:  # noqa: ANN001
+    from app.worker import runner
+
+    body = upload(curator)
+    worker.run_once()
+    url = f"/api/v1/objects/{body['object']['id']}"
+    with curator.app.state.sessionmaker() as db:
+        ctx = runner.JobContext(curator.app.state.sessionmaker, settings, db.get(Job, body["job"]["id"]))
+    ctx.publish(f"samples:{settings.demo_model}", is_demo=False, manifest={"dimensions_mm": [120.0, 300.0, 110.0]})
+    assert curator.get(url).json()["unit_scale"] == 1.0
+    curator.patch(url, json={"unit_scale": 0.5})
+    ctx.publish(f"samples:{settings.demo_model}", is_demo=False, manifest={})  # a new, unscaled model
+    assert curator.get(url).json()["unit_scale"] is None
+
+
 def test_a_queued_job_can_be_cancelled_and_retried(curator: TestClient, worker: Worker) -> None:
     body = upload(curator)
     job_id = body["job"]["id"]

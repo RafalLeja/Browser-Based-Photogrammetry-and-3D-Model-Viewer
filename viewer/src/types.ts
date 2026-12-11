@@ -1,8 +1,12 @@
 /**
  * Public API contract of the viewer.
- * Units: positions and distances are in metres (glTF convention: 1 unit = 1 m).
+ * Units: positions and distances are in model units. A model in metres (the glTF convention) has
+ * a unit scale of 1; a photogrammetry scan gets its scale once its real size is known.
  * No Three.js types appear here on purpose: the frontend must not depend on three.
  */
+import type { Units } from './units';
+
+export type { LengthUnit, Units } from './units';
 
 export type Vec3 = [number, number, number];
 
@@ -151,9 +155,11 @@ export interface LoadOptions {
    */
   up?: Vec3;
   /**
-   * Whether 1 unit is 1 metre. False for a scan that has not been scaled yet: the ruler then
-   * shows plain units instead of millimetres. Default true (the glTF convention).
+   * Metres per model unit, so labels read real lengths; null for a scan whose real size is not
+   * known yet (labels then read plain units). Left out, the current units stay (1 at first).
    */
+  unitScale?: number | null;
+  /** Shorthand for `unitScale`: true is 1, false is null. */
   trueScale?: boolean;
   /** Extra HTTP request headers, for example `{ Authorization: 'Bearer <token>' }`. */
   headers?: Record<string, string>;
@@ -276,6 +282,9 @@ export interface Viewer {
   focusPin(id: string, options?: { animate?: boolean }): void;
   /** Look at the whole model from `direction` (from its centre towards the camera; any length). */
   viewFrom(direction: Vec3, options?: { animate?: boolean }): void;
+  /** How labels write lengths: the scale (metres per model unit) and the unit. Partial update. */
+  setUnits(units: Partial<Units>): void;
+  readonly units: Units;
   /** Draw surfaces with their own materials, as clay, as wireframe or by surface direction. */
   setRenderMode(mode: RenderMode): void;
   readonly renderMode: RenderMode;

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { distance, easeInOutCubic, formatLength, isViewState, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { formatLength } from '../src/units.ts';
 
 test('a known-size cube gives the correct distances (1 unit = 1 m)', () => {
   // Corners of a 0.25 m cube: edge, face diagonal and space diagonal.

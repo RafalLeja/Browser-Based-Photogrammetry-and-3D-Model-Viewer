@@ -2,7 +2,7 @@
 // and shows loading progress and errors over the canvas.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createViewer } from '../index';
-import type { EnvironmentOptions, ModelInfo, Vec3, Viewer } from '../index';
+import type { EnvironmentOptions, LengthUnit, ModelInfo, Vec3, Viewer } from '../index';
 import { isAbortError } from '../loading';
 import { formatBytes } from '../lib/format';
 import { Icon } from './icon';
@@ -11,7 +11,9 @@ interface Props {
   url: string | null;
   format?: 'gltf' | 'ply';
   up?: Vec3 | null;
-  trueScale?: boolean;
+  /** Metres per model unit, or null while the real size is not known. Left out: metres. */
+  unitScale?: number | null;
+  unit?: LengthUnit;
   label: string;
   environment?: EnvironmentOptions;
   autoRotate?: boolean;
@@ -30,7 +32,7 @@ type StageState =
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-export function ModelStage({ url, format, up, trueScale, label, environment, autoRotate, cooperative, onViewer, onLoaded, children }: Props) {
+export function ModelStage({ url, format, up, unitScale, unit, label, environment, autoRotate, cooperative, onViewer, onLoaded, children }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [state, setState] = useState<StageState>({ kind: 'starting' });
@@ -84,7 +86,7 @@ export function ModelStage({ url, format, up, trueScale, label, environment, aut
     const upVector = upKey ? (upKey.split(',').map(Number) as Vec3) : undefined;
     setState({ kind: 'loading', loaded: 0, total: null });
     const offProgress = viewer.on('progress', ({ loaded, total }) => setState({ kind: 'loading', loaded, total }));
-    viewer.load(url, { format, up: upVector, trueScale }).then(
+    viewer.load(url, { format, up: upVector }).then(
       (info) => {
         setState({ kind: 'ready' });
         callbacks.current.onLoaded?.(info);
@@ -95,7 +97,15 @@ export function ModelStage({ url, format, up, trueScale, label, environment, aut
       },
     );
     return offProgress;
-  }, [viewer, url, format, upKey, trueScale, attempt]);
+  }, [viewer, url, format, upKey, attempt]);
+
+  // Units change labels only, so a new scale never reloads the model.
+  useEffect(() => {
+    if (viewer && unitScale !== undefined) viewer.setUnits({ scale: unitScale });
+  }, [viewer, unitScale]);
+  useEffect(() => {
+    if (viewer && unit) viewer.setUnits({ unit });
+  }, [viewer, unit]);
 
   useEffect(() => {
     viewer?.setAutoRotate(Boolean(autoRotate));

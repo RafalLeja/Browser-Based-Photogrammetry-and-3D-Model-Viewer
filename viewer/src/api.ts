@@ -36,6 +36,8 @@ export interface CollectionObject {
   splat_url: string | null;
   up: Vec3 | null;
   dimensions_mm: Vec3 | null;
+  /** Metres per model unit; null while the real size is not known. */
+  unit_scale: number | null;
   triangles: number | null;
   file_size: number | null;
   thumbnail_url: string | null;
@@ -123,7 +125,7 @@ export interface Stats {
   recent_jobs: Job[];
 }
 
-export type ObjectPatch = Partial<Pick<CollectionObject, 'title' | 'description' | 'tags' | 'dimensions_mm' | 'record' | 'license' | 'alt_text'>>;
+export type ObjectPatch = Partial<Pick<CollectionObject, 'title' | 'description' | 'tags' | 'dimensions_mm' | 'unit_scale' | 'record' | 'license' | 'alt_text'>>;
 export type NoteFields = Pick<Annotation, 'title' | 'text' | 'category' | 'severity'>;
 
 export interface Stage {

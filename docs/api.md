@@ -23,7 +23,7 @@ form `{"detail": "Readable message."}` (validation errors: `{"detail": [{"loc": 
 | GET | `/objects` | anyone | Query: `q`, `tag`, `sort` (`newest`, `oldest`, `title`), `status` (curators: `ready`, `processing`, `failed`, `all`), `page`, `page_size` (≤ 60). Visitors only see `ready` objects. |
 | GET | `/objects/tags` | anyone | Tags of published objects with counts |
 | GET | `/objects/{id}` | anyone (drafts: curator) | One object |
-| PATCH | `/objects/{id}` | curator | `title`, `description`, `tags`, `up`, `dimensions_mm`, `record`, `license`, `alt_text` (for the last three `null` clears the value) |
+| PATCH | `/objects/{id}` | curator | `title`, `description`, `tags`, `up`, `dimensions_mm`, `unit_scale`, `record`, `license`, `alt_text` (for all but the first three `null` clears the value) |
 | DELETE | `/objects/{id}` | curator | Deletes the object, its notes, jobs and shared views, and its files: photos, model, cover, turntable and COLMAP workspace |
 | GET | `/objects/{id}/model` | anyone (drafts: curator) | The model file; `ETag` + `Cache-Control: no-cache`, 304 when unchanged |
 | GET | `/objects/{id}/splats` | anyone (drafts: curator) | The photoreal view: Gaussian splats (SPZ) in the model's frame; 404 when the scan has none |
@@ -35,7 +35,7 @@ form `{"detail": "Readable message."}` (validation errors: `{"detail": [{"loc": 
 | PUT | `/objects/{id}/turntable` | curator | Raw PNG, JPEG or WebP body, ≤ 3 MB |
 
 Object fields: `id, title, description, tags, record, license, downloadable, alt_text, visits,
-status, model_url, model_format, splat_url, up, dimensions_mm, triangles, file_size, thumbnail_url, turntable_url, is_demo,
+status, model_url, model_format, splat_url, up, dimensions_mm, unit_scale, triangles, file_size, thumbnail_url, turntable_url, is_demo,
 job_id, annotation_count, created_at, updated_at`.
 
 - `record`: the museum record, any of `accession_number, maker, date, place, material,
@@ -44,6 +44,10 @@ job_id, annotation_count, created_at, updated_at`.
 - `license`: `cc0, cc-by, cc-by-sa, cc-by-nc, cc-by-nc-nd, all-rights-reserved`, or `null` (not
   stated). `downloadable` is true for the open (Creative Commons) licences.
 - `alt_text`: a text alternative for screen readers (WCAG 1.1.1), up to 1000 characters.
+- `unit_scale`: metres per model unit, so measurements read in real units. 1 when the pipeline scaled
+  the model to the height given at upload; a curator sets it from a known length on the model;
+  `null` when the real size is not known. Objects from before this field read 1 when they have
+  `dimensions_mm`.
 - `model_url` changes only when the model file does, so editing details never reloads the model.
 - `splat_url`: the photoreal view, or `null`. A new model clears it, because splats trained for
   an older model would not match.

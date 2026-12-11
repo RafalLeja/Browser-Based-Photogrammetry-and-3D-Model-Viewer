@@ -30,7 +30,7 @@ function Pane(props: {
           url={object.model_url}
           format={object.model_format}
           up={object.up}
-          trueScale={Boolean(object.dimensions_mm)}
+          unitScale={object.unit_scale}
           label={`3D view of ${object.title}`}
           onViewer={props.onViewer}
           onLoaded={props.onLoaded}

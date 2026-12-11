@@ -57,6 +57,33 @@ test('Inspect switches render modes and shows dimensions and statistics', async 
   await expect(page.locator('.vw-measure-label[data-kind="dimension"]')).toHaveCount(3);
 });
 
+test('a curator sets the real size from one known length, and lengths read in real units', async ({ page }) => {
+  await signIn(page);
+  const id = await publish(page.request, 'E2E real size'); // the demo scan has no real size
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  await page.getByRole('button', { name: 'Measure' }).first().click();
+  const box = (await page.locator('.stage canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2 - 40, box.y + box.height / 2 - 20);
+  await page.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20);
+  await expect(page.locator('.measure-value')).toHaveText(/units$/);
+
+  await page.getByLabel('Is really').fill('20 cm');
+  await page.getByRole('button', { name: 'Set real size' }).click();
+  await expect(page.locator('.measure-value')).toHaveText('20.0 cm');
+  await expect(page.locator('.vw-measure-label').first()).toHaveText('20.0 cm');
+  await page.getByRole('button', { name: 'mm', exact: true }).click();
+  await expect(page.locator('.measure-value')).toHaveText('200.0 mm');
+  await page.reload(); // saved with the object, and the unit with the browser
+  await waitForModel(page);
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/objects/${id}`)).json()).unit_scale).toBeGreaterThan(0);
+
+  await page.getByRole('tab', { name: 'Measure' }).click();
+  await expect(page.getByRole('button', { name: 'mm', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Forget real size' }).click();
+  await expect(page.getByText('This scan has no real size yet')).toBeVisible();
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);

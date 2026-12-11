@@ -128,6 +128,8 @@ class ObjectOut(BaseModel):
     splat_url: str | None
     up: list[float] | None
     dimensions_mm: list[float] | None
+    # Metres per model unit; null when the real size is not known yet.
+    unit_scale: float | None
     triangles: int | None
     file_size: int | None
     thumbnail_url: str | None
@@ -152,6 +154,7 @@ class ObjectPatch(BaseModel):
     tags: Tags | None = None
     up: Vec3 | None = None
     dimensions_mm: Vec3 | None = None
+    unit_scale: float | None = Field(default=None, gt=0, le=1e6)
     # For these, null clears the value.
     record: ObjectRecord | None = None
     license: License | None = None

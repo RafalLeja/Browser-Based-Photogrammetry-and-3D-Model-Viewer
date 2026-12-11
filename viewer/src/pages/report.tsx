@@ -50,7 +50,7 @@ function useReportImages(object: CollectionObject | undefined, notes: Annotation
       });
       dispose = () => viewer.dispose();
       if (cancelled) return;
-      await viewer.load(object.model_url!, { format: object.model_format, up: object.up ?? undefined, trueScale: Boolean(object.dimensions_mm) });
+      await viewer.load(object.model_url!, { format: object.model_format, up: object.up ?? undefined, unitScale: object.unit_scale });
       viewer.setPins(notes.map((n) => ({ id: String(n.id), position: n.position, normal: n.normal, title: n.title })));
       const total = SIDES.length + notes.length;
       const sides: string[] = [];

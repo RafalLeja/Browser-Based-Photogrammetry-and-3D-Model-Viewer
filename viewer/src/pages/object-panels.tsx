@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import { formatLength } from '../index';
-import type { Measurement, ModelInfo, RenderMode, RendererBackend } from '../index';
+import { LENGTH_UNITS, formatQuantity, parseLength, scaleFromKnownLength } from '../index';
+import type { LengthUnit, Measurement, ModelInfo, RenderMode, RendererBackend, Units, Vec3 } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -520,13 +520,19 @@ export function NotesPanel(props: {
 export function MeasurePanel(props: {
   measurements: Measurement[];
   active: boolean;
-  trueScale: boolean;
+  units: Units;
+  /** The model's bounding box in model units, for setting the real size from its height. */
+  size: Vec3 | null;
+  onUnit: (unit: LengthUnit) => void;
+  /** Curators only: saves metres per model unit, or null to forget the real size. */
+  onScale?: (scale: number | null) => Promise<void>;
   onStart: () => void;
   onUndo: () => void;
   onClear: () => void;
 }) {
-  const { measurements, trueScale } = props;
+  const { measurements, units } = props;
   const latest = measurements.at(-1);
+  const length = (value: number) => formatQuantity(value, 'length', units);
   return (
     <>
       <div className="row row-between">
@@ -545,24 +551,110 @@ export function MeasurePanel(props: {
       <p className="muted" style={{ fontSize: 14 }}>
         Click two points on the surface. Each pair adds a distance; Escape stops the ruler.
       </p>
-      {!trueScale ? (
+      <div className="segmented" role="group" aria-label="Length unit">
+        {LENGTH_UNITS.map((u) => (
+          <button key={u.value} type="button" aria-pressed={units.unit === u.value} onClick={() => props.onUnit(u.value)}>
+            {u.label}
+          </button>
+        ))}
+      </div>
+      {units.scale === null ? (
         <Notice>
-          This scan has no real size yet, so distances are in model units. Give the real height when you upload photos to measure in millimetres.
+          This scan has no real size yet, so lengths are in model units.{' '}
+          {props.onScale ? 'Measure something whose length you know and set the real size below.' : 'A curator can set it from one known length.'}
         </Notice>
       ) : null}
       <div aria-live="polite" className="visually-hidden">
-        {latest ? `Measured ${formatLength(latest.distance, trueScale)}` : ''}
+        {latest ? `Measured ${length(latest.distance)}` : ''}
       </div>
       <ol className="list">
         {measurements.map((m, index) => (
           <li key={m.id} className="list-item" style={{ alignItems: 'center' }}>
             <span className="num">{index + 1}</span>
-            <span className="measure-value">{formatLength(m.distance, trueScale)}</span>
+            <span className="measure-value">{length(m.distance)}</span>
             <span />
           </li>
         ))}
       </ol>
+      {props.onScale ? <RealSizeForm measurements={measurements} units={units} size={props.size} onScale={props.onScale} /> : null}
     </>
+  );
+}
+
+/**
+ * Sets the real size from one known length: a measurement across a scale bar, a label or a tile,
+ * or the object's height. Scans come out of photogrammetry in arbitrary units until then.
+ */
+function RealSizeForm(props: { measurements: Measurement[]; units: Units; size: Vec3 | null; onScale: (scale: number | null) => Promise<void> }) {
+  const { measurements, units, size } = props;
+  const latest = measurements.at(-1);
+  const [source, setSource] = useState('');
+  const [real, setReal] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const chosen = source || latest?.id || (size ? 'height' : '');
+  const length = (value: number) => formatQuantity(value, 'length', units);
+
+  async function save(scale: number | null) {
+    setBusy(true);
+    try {
+      await props.onScale(scale);
+      setReal('');
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The real size could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const modelLength = chosen === 'height' ? size?.[1] : measurements.find((m) => m.id === chosen)?.distance;
+    const metres = parseLength(real);
+    const scale = modelLength === undefined || metres === null ? null : scaleFromKnownLength(modelLength, metres);
+    if (scale === null) {
+      setError('Type the real length with its unit, such as 30 cm, 450 mm or 1.2 m.');
+      return;
+    }
+    void save(scale);
+  }
+
+  return (
+    <form className="group" onSubmit={submit}>
+      <h3 className="group-title">Real size</h3>
+      <p className="muted small">
+        {units.scale === null ? 'Not set yet.' : `Set: 1 model unit is ${formatQuantity(1, 'length', { ...units, unit: 'auto' })}.`} Measure something whose length you know, such as a scale bar, then type its real length.
+      </p>
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor="real-size-from">Known length</label>
+          <select id="real-size-from" className="select" value={chosen} onChange={(event) => setSource(event.target.value)} disabled={!measurements.length && !size}>
+            {measurements.map((m, index) => (
+              <option key={m.id} value={m.id}>
+                Measurement {index + 1} ({length(m.distance)})
+              </option>
+            ))}
+            {size ? <option value="height">The object's height ({length(size[1])})</option> : null}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="real-size-value">Is really</label>
+          <input id="real-size-value" className="input" value={real} onChange={(event) => setReal(event.target.value)} placeholder="30 cm" inputMode="decimal" autoComplete="off" />
+        </div>
+      </div>
+      {error ? <Notice kind="danger">{error}</Notice> : null}
+      <div className="row">
+        <button type="submit" className="btn btn-sm" disabled={busy || !chosen || !real.trim()}>
+          <Icon name="ruler" /> Set real size
+        </button>
+        {units.scale !== null ? (
+          <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => void save(null)}>
+            Forget real size
+          </button>
+        ) : null}
+      </div>
+    </form>
   );
 }
 
@@ -678,7 +770,7 @@ export function InspectPanel(props: {
   backend: RendererBackend | null;
   renderMode: RenderMode;
   dimensions: boolean;
-  trueScale: boolean;
+  units: Units;
   onRenderMode: (mode: RenderMode) => void;
   onDimensions: (on: boolean) => void;
 }) {
@@ -738,7 +830,7 @@ export function InspectPanel(props: {
           </div>
           <div className="fact">
             <dt>Bounding box</dt>
-            <dd>{info ? info.size.map((v) => formatLength(v, props.trueScale)).join(' × ') : '–'}</dd>
+            <dd>{info ? info.size.map((v) => formatQuantity(v, 'length', props.units)).join(' × ') : '–'}</dd>
           </div>
           <div className="fact">
             <dt>Renderer</dt>
