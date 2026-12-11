@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Copied from three at dev/build time (see vite.config.ts)
+public/decoders/

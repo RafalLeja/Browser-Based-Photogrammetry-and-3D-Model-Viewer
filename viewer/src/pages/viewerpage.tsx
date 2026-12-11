@@ -141,7 +141,7 @@ export function ViewerPage() {
         groundShadow: 0.5,
         autoRotate: false,
         resetView: () => viewer.resetView(),
-        testMeasure: () => viewer.enableMeasure(true),
+        testMeasure: () => viewer.setTool('measure'),
         testPin: () =>
           viewer.addPin({ id: 'test', position: [0, 0, 0], normal: [0, 1, 0], title: 'Test' }),
       };

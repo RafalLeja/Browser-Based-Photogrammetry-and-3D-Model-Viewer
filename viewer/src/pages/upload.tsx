@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import './upload.css';
-import { Link, Routes } from 'react-router';
+import { Link } from 'react-router';
 
 interface PipelineJob {
   id: string;
