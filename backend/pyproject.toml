@@ -1,7 +1,7 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Vitrine API: collection, photo uploads and reconstruction jobs"
+description = "Vitrine API: collection, uploads, reconstruction jobs, annotations and shared views"
 readme = "README.md"
 authors = [{ email = "rafal@leja.org.pl" }]
 requires-python = ">=3.13"

@@ -3,7 +3,7 @@
 import math
 import re
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, Field
 
@@ -92,6 +92,7 @@ class ObjectOut(BaseModel):
     turntable_url: str | None
     is_demo: bool
     job_id: int | None
+    annotation_count: int
     created_at: str
     updated_at: str
 
@@ -114,6 +115,51 @@ class ObjectPatch(BaseModel):
 class TagCount(BaseModel):
     tag: str
     count: int
+
+
+class AnnotationIn(BaseModel):
+    position: Vec3
+    normal: Vec3
+    title: RequiredStr = Field(min_length=1, max_length=80)
+    text: CleanStr = Field(default="", max_length=2000)
+
+
+class AnnotationPatch(BaseModel):
+    position: Vec3 | None = None
+    normal: Vec3 | None = None
+    title: RequiredStr | None = Field(default=None, min_length=1, max_length=80)
+    text: CleanStr | None = Field(default=None, max_length=2000)
+
+
+class AnnotationOut(BaseModel):
+    id: int
+    object_id: int
+    position: list[float]
+    normal: list[float]
+    title: str
+    text: str
+    author: str | None
+    created_at: str
+    updated_at: str
+
+
+class ViewState(BaseModel):
+    """Everything a shared link restores. Small and closed, so it cannot carry other data."""
+
+    position: Vec3
+    target: Vec3
+    environment: Literal["studio", "room", "outdoor", "none"] | None = None
+    exposure: float | None = Field(default=None, ge=0, le=4)
+    light_intensity: float | None = Field(default=None, ge=0, le=10)
+    light_direction: Vec3 | None = None
+    background: bool | None = None
+
+
+class ViewOut(BaseModel):
+    id: str
+    object_id: int
+    state: ViewState
+    created_at: str
 
 
 class JobOut(BaseModel):

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import hash_password
-from app.models import CollectionObject, Password, User
+from app.models import Annotation, CollectionObject, Password, User
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,26 @@ SHOWCASE: tuple[dict, ...] = (
         "tags": ["sculpture", "photogrammetry", "outdoor"],
         "model": "models/eagle-web.glb",
         "thumbnail": "thumbnails/eagle.webp",
+        "notes": [
+            {
+                "title": "Head",
+                "text": "Notes like this record condition, history or a question for a colleague. Click one to fly the camera to it.",
+                "position": [0.2568, 2.8205, 0.1814],
+                "normal": [0.6682, 0.6676, 0.3285],
+            },
+            {
+                "title": "Raised wing",
+                "text": "Choose Raking light in the Light panel and sweep it around: the feather grooves stand out in relief.",
+                "position": [0.698, 3.0241, -0.6014],
+                "normal": [0.3412, -0.0985, 0.9348],
+            },
+            {
+                "title": "Base",
+                "text": "The crop keeps a disc of ground around the plinth, so the sculpture keeps its setting.",
+                "position": [1.1215, 0.8689, 0.7654],
+                "normal": [0.0675, 0.8015, 0.5941],
+            },
+        ],
     },
     {
         "title": "Eagle (raw reconstruction)",
@@ -87,6 +107,9 @@ def ensure_showcase(db: Session, settings: Settings) -> None:
             thumbnail_path=f"samples:{thumbnail}" if thumbnail and (settings.samples_dir / thumbnail).is_file() else None,
         )
         db.add(obj)
+        db.flush()
+        for note in item.get("notes", []):
+            db.add(Annotation(object_id=obj.id, **note))
     db.commit()
 
 

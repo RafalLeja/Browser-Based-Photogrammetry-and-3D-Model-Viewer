@@ -3,14 +3,15 @@ import hashlib
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import CollectionObject, Job
-from app.schemas.object import JobOut, ObjectOut, iso
+from app.models import Annotation, CollectionObject, Job, User
+from app.schemas.object import AnnotationOut, JobOut, ObjectOut, iso
 
 API = "/api/v1"
 
 
 def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
     job_id = db.scalar(select(func.max(Job.id)).where(Job.object_id == obj.id))
+    annotations = db.scalar(select(func.count(Annotation.id)).where(Annotation.object_id == obj.id)) or 0
     # The model URL changes only when the model file does (a new path or size), so editing the
     # details or the cover never makes the viewer download the model again. The cover changes with
     # every edit, which is cheap. Both files are also revalidated with an ETag on every request.
@@ -33,8 +34,24 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         turntable_url=f"{API}/objects/{obj.id}/turntable?v={version}" if obj.turntable_path else None,
         is_demo=obj.is_demo,
         job_id=job_id,
+        annotation_count=annotations,
         created_at=iso(obj.created_at),
         updated_at=iso(obj.updated_at),
+    )
+
+
+def annotation_out(db: Session, annotation: Annotation) -> AnnotationOut:
+    author = db.get(User, annotation.author_id) if annotation.author_id else None
+    return AnnotationOut(
+        id=annotation.id,
+        object_id=annotation.object_id,
+        position=annotation.position,
+        normal=annotation.normal,
+        title=annotation.title,
+        text=annotation.text,
+        author=(author.display_name or author.login) if author else None,
+        created_at=iso(annotation.created_at),
+        updated_at=iso(annotation.updated_at),
     )
 
 
