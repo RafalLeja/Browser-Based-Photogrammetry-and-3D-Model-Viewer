@@ -8,7 +8,6 @@ requires-python = ">=3.13"
 dependencies = [
     "bpy>=5.3.0",
     "pycolmap-cuda12>=4.2.1",
-    "trimesh>=5.2.2",
 ]
 
 [build-system]
