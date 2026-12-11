@@ -3,13 +3,11 @@ name = "photogrammetry-lib"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-authors = [
-    { email = "rafal@leja.org.pl" }
-]
-requires-python = ">=3.14"
+authors = [{ email = "rafal@leja.org.pl" }]
+requires-python = ">=3.13"
 dependencies = [
+    "bpy>=5.3.0",
     "pycolmap-cuda12>=4.2.1",
-    "trimesh>=5.2.2",
 ]
 
 [build-system]
@@ -17,6 +15,4 @@ requires = ["uv_build>=0.13.5,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = [
-    "pytest>=9.2.0",
-]
+dev = ["pytest>=9.2.0"]
