@@ -5,6 +5,7 @@ import { Shell } from './components/layout';
 import { CommandPalette } from './components/palette';
 import { ToastProvider } from './components/ui';
 import { ComparePage } from './pages/compare';
+import { Dashboard } from './pages/dashboard';
 import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
@@ -56,6 +57,14 @@ export default function App() {
                 element={
                   <RequireCurator>
                     <Upload />
+                  </RequireCurator>
+                }
+              />
+              <Route
+                path="/dashboard"
+                element={
+                  <RequireCurator>
+                    <Dashboard />
                   </RequireCurator>
                 }
               />
