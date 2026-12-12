@@ -3,6 +3,9 @@ import { test } from 'node:test';
 
 import { errorMessage } from '../src/api.ts';
 import { escapeHtml, formatBytes, formatCount, formatDimensions, formatDuration, formatRelative, initials, safeNext } from '../src/lib/format.ts';
+import { coverageLevel, readyToUpload, selectPhotos, type FileLike } from '../src/lib/photos.ts';
+
+const photo = (name: string, size = 1000, type = 'image/jpeg'): FileLike => ({ name, size, type });
 
 test('formatters read like a person would write them', () => {
   assert.equal(formatBytes(512), '512 B');
@@ -35,6 +38,37 @@ test('safeNext only follows same-site paths after login', () => {
   assert.equal(safeNext('/\\evil.example'), '/collection');
   assert.equal(safeNext('https://evil.example'), '/collection');
   assert.equal(safeNext(null), '/collection');
+});
+
+test('selectPhotos keeps photos and zips, skips duplicates and explains rejections', () => {
+  const first = selectPhotos([], [photo('a.jpg'), photo('b.png', 1000, 'image/png'), photo('set.zip', 5000, 'application/zip')]);
+  assert.equal(first.photoCount, 2);
+  assert.equal(first.zipCount, 1);
+  const second = selectPhotos(first.accepted, [photo('a.jpg'), photo('c.heic', 10, ''), photo('notes.txt', 10, 'text/plain'), photo('.DS_Store', 10, '')]);
+  assert.equal(second.accepted.length, 3); // a.jpg again is a duplicate
+  assert.deepEqual(
+    second.rejected.map((r) => r.file.name),
+    ['c.heic', 'notes.txt'],
+  );
+  assert.match(second.rejected[0].reason, /Convert to JPEG/);
+});
+
+test('selectPhotos enforces the per-photo size limit', () => {
+  const big = photo('big.jpg', 41 * 1024 * 1024);
+  const result = selectPhotos([], [big]);
+  assert.equal(result.accepted.length, 0);
+  assert.match(result.rejected[0].reason, /40 MB/);
+});
+
+test('readyToUpload needs enough photos unless a zip is included', () => {
+  assert.equal(readyToUpload(selectPhotos([], [])).ok, false);
+  assert.equal(readyToUpload(selectPhotos([], [photo('a.jpg'), photo('b.jpg')])).ok, false);
+  assert.equal(readyToUpload(selectPhotos([], [photo('a.jpg'), photo('b.jpg'), photo('c.jpg')])).ok, true);
+  assert.equal(readyToUpload(selectPhotos([], [photo('set.zip', 10, 'application/zip')])).ok, true);
+});
+
+test('coverageLevel rewards more overlapping photos', () => {
+  assert.deepEqual([2, 3, 19, 20, 49, 50].map(coverageLevel), [0, 1, 1, 2, 2, 3]);
 });
 
 test('errorMessage reads FastAPI errors and falls back to plain words', () => {
