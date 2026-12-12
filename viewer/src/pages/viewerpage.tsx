@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import GUI, { type Controller } from 'lil-gui';
 import { createViewer, formatAngle, formatLength, formatModelLength, parseLength, scaleFromKnownLength } from '../index';
-import type { EnvironmentOptions, LengthUnit, LoadOptions, MeasureTool, ToneMappingName, Vec3, Viewer } from '../index';
+import type { EnvironmentOptions, LengthUnit, LoadOptions, MeasureTool, Pin, ToneMappingName, Vec3, Viewer } from '../index';
 import { MODELS, MODELS_LIST } from '../data/models';
 
 const BASE = import.meta.env.BASE_URL;
@@ -58,7 +58,8 @@ export function ViewerPage() {
     const container = containerRef.current;
     const statusPanel = statusRef.current;
     const statusObj = {
-      backend: '…', model: '–', load: '–', triangles: '–', scale: '–', size: '–', distance: '–', angle: '–', height: '–', next: '–', error: '',
+      backend: '…', model: '–', load: '–', triangles: '–', scale: '–', size: '–', distance: '–', angle: '–', height: '–', next: '–',
+      pins: '–', pin: '–', error: '',
     };
 
     function renderStatus(): void {
@@ -73,6 +74,8 @@ export function ViewerPage() {
         `Angle: ${statusObj.angle}`,
         `Height: ${statusObj.height}`,
         `Measure: ${statusObj.next}`,
+        `Pins: ${statusObj.pins}`,
+        `Selected pin: ${statusObj.pin}`,
         'Tip: drop a .glb or .ply file on the page',
       ].map((text) => {
         const row = document.createElement('div');
@@ -201,6 +204,25 @@ export function ViewerPage() {
         renderStatus();
       }
 
+      // The page owns the pins; the viewer only draws them.
+      let pins: Pin[] = [];
+      let pinCount = 0; // For ids only: never reused, so a removed pin's id stays free.
+      let selectedPin: string | null = null;
+      let removePinControl: Controller | null = null;
+      function renderPins(): void {
+        const index = pins.findIndex((pin) => pin.id === selectedPin);
+        const count = `${pins.length}${pins.length > 0 ? ', click one to fly to it' : ''}`;
+        statusObj.pins = params.placePins ? `${count}. Placing: type a title if you like, then click the model` : count;
+        statusObj.pin = index < 0 ? '–' : `${index + 1}. ${pins[index].title}${pins[index].text ? ` – ${pins[index].text}` : ''}`;
+        removePinControl?.disable(index < 0);
+        renderStatus();
+      }
+      function selectPin(id: string | null): void {
+        selectedPin = id;
+        viewer.setActivePin(id);
+        renderPins();
+      }
+
       viewer.on('loaded', ({ triangles, size }) => {
         statusObj.load = '100%';
         statusObj.triangles = triangles.toLocaleString('en-GB');
@@ -210,6 +232,9 @@ export function ViewerPage() {
         statusObj.angle = '–';
         params.realLength = '';
         for (const control of realLengthControls) control.updateDisplay();
+        pins = []; // Pins of the old model would float in the air.
+        viewer.setPins(pins);
+        selectPin(null);
         renderLengths();
       });
       viewer.on('height', ({ height, run, slope }) => {
@@ -219,6 +244,26 @@ export function ViewerPage() {
       viewer.on('angle', ({ degrees }) => {
         statusObj.angle = formatAngle(degrees);
         renderStatus();
+      });
+      viewer.on('pin-place', ({ position, normal }) => {
+        pinCount += 1;
+        const pin: Pin = {
+          id: `pin-${pinCount}`,
+          position,
+          normal,
+          title: params.pinTitle.trim() || 'Untitled pin',
+          text: params.pinNote.trim() || undefined,
+        };
+        pins = [...pins, pin];
+        viewer.addPin(pin);
+        params.pinTitle = '';
+        params.pinNote = '';
+        gui?.controllersRecursive().forEach((c) => c.updateDisplay());
+        selectPin(pin.id);
+      });
+      viewer.on('pin-click', ({ id }) => {
+        selectPin(id);
+        viewer.focusPin(id);
       });
       viewer.on('pending', ({ points }) => {
         clicks = points;
@@ -272,8 +317,20 @@ export function ViewerPage() {
           statusObj.angle = '–';
           renderLengths();
         },
-        testPin: () =>
-          viewer.addPin({ id: 'test', position: [0, 0, 0], normal: [0, 1, 0], title: 'Test' }),
+        placePins: false,
+        pinTitle: '',
+        pinNote: '',
+        removePin: () => {
+          if (selectedPin === null) return;
+          pins = pins.filter((pin) => pin.id !== selectedPin);
+          viewer.removePin(selectedPin);
+          selectPin(null);
+        },
+        removeAllPins: () => {
+          pins = [];
+          viewer.setPins(pins);
+          selectPin(null);
+        },
       };
 
       // Labels for map in lil-gui: { "Damaged Helmet": "DamagedHelmet", ... }
@@ -330,12 +387,14 @@ export function ViewerPage() {
       gui.add(params, 'resetView').name('Reset view');
 
       const measureFolder = gui.addFolder('Measure');
-      measureFolder
+      const toolControl = measureFolder
         .add(params, 'tool', { Off: 'off', 'Distance (2 clicks)': 'distance', 'Angle (3 clicks)': 'angle', 'Height (2 clicks)': 'height' })
         .name('Tool')
         .onChange((tool: MeasureTool | 'off') => {
           if (tool === 'off') viewer.enableMeasure(false);
           else viewer.enableMeasure(true, tool);
+          // A click does one job: choosing a tool stops pin placing, and placing pins turns the tool off.
+          if (tool !== 'off' && params.placePins) placePinsControl.setValue(false);
           renderLengths();
         });
       unitControl = measureFolder.add(params, 'unit', ['auto', 'mm', 'cm', 'm']).name('Show lengths in').onChange((unit: LengthUnit) => {
@@ -348,7 +407,18 @@ export function ViewerPage() {
       realLengthControls = [realLength, measureFolder.add(params, 'calibrate').name('Set real size')];
       measureFolder.add(params, 'clearMeasurements').name('Clear measurements');
       renderLengths();
-      gui.add(params, 'testPin').name('Test pin (stub)');
+
+      const pinFolder = gui.addFolder('Pins');
+      const placePinsControl = pinFolder.add(params, 'placePins').name('Place pins (click the model)').onChange((on: boolean) => {
+        viewer.enablePinPlacing(on);
+        if (on && params.tool !== 'off') toolControl.setValue('off');
+        renderPins();
+      });
+      pinFolder.add(params, 'pinTitle').name('Title of next pin');
+      pinFolder.add(params, 'pinNote').name('Note of next pin');
+      removePinControl = pinFolder.add(params, 'removePin').name('Remove selected pin');
+      pinFolder.add(params, 'removeAllPins').name('Remove all pins');
+      renderPins();
 
       const initialModel = allModelsMap[params.model];
       statusObj.model = initialModel.title;
