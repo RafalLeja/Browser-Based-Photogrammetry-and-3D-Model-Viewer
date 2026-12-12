@@ -1002,6 +1002,346 @@ textarea {
   }
 }
 
+/* ---------- Landing ---------- */
+
+.hero {
+  padding: clamp(56px, 9vw, 112px) 0 0;
+  text-align: center;
+  overflow: hidden;
+}
+
+.hero-title {
+  max-width: 980px;
+  margin: 14px auto 0;
+  font-size: clamp(48px, 8.5vw, 96px);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+}
+
+.hero-title .gradient {
+  background: linear-gradient(90deg, #2997ff 0%, #7a5cff 50%, #ff6b8b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-lede {
+  max-width: 680px;
+  margin: 24px auto 0;
+  font-size: clamp(19px, 2.2vw, 24px);
+  line-height: 1.33;
+  color: var(--text-2);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 16px 28px;
+  margin-top: 36px;
+}
+
+.showcase {
+  position: relative;
+  margin: clamp(48px, 7vw, 80px) auto 0;
+  max-width: 1280px;
+  aspect-ratio: 16 / 9;
+  max-height: 72vh;
+  border-radius: var(--radius-lg);
+  background: radial-gradient(120% 90% at 50% 0%, #2a2a2e 0%, #0b0b0d 60%);
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+}
+
+@media (max-width: 700px) {
+  .showcase {
+    aspect-ratio: 4 / 5;
+    border-radius: var(--radius);
+  }
+}
+
+.showcase-caption {
+  position: absolute;
+  left: 24px;
+  bottom: 22px;
+  display: grid;
+  gap: 2px;
+  color: #f5f5f7;
+  text-align: left;
+  pointer-events: none;
+}
+
+.showcase-caption strong {
+  font-size: 17px;
+}
+
+.showcase-caption span {
+  font-size: 13px;
+  color: #a1a1a6;
+}
+
+.showcase-cta {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 32px;
+  text-align: center;
+}
+
+.stat strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: clamp(44px, 6vw, 64px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.stat span {
+  display: block;
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.section-dark .stat span {
+  color: #a1a1a6;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+}
+
+.step {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 32px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.section-alt .step {
+  background: var(--surface);
+}
+
+.step-number {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.step-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.step-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.step h3 {
+  font-size: 24px;
+}
+
+.step p {
+  color: var(--text-2);
+}
+
+.bento {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 20px;
+}
+
+.tile {
+  position: relative;
+  display: grid;
+  align-content: end;
+  gap: 8px;
+  min-height: 260px;
+  padding: 32px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  grid-column: span 2;
+}
+
+.section-alt .tile {
+  background: var(--surface);
+}
+
+.tile-wide {
+  grid-column: span 3;
+}
+
+.tile-icon {
+  position: absolute;
+  top: 28px;
+  left: 32px;
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+}
+
+.tile h3 {
+  font-size: 24px;
+}
+
+.tile p {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.tile-dark {
+  background: #0b0b0d !important;
+  color: #f5f5f7;
+}
+
+.tile-dark p {
+  color: #a1a1a6;
+}
+
+@media (max-width: 900px) {
+  .bento {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .tile,
+  .tile-wide {
+    grid-column: span 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .bento {
+    grid-template-columns: 1fr;
+  }
+}
+
+.audiences {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 40px;
+}
+
+.audience {
+  display: grid;
+  gap: 10px;
+}
+
+.audience h3 {
+  font-size: 21px;
+}
+
+.audience p {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.cta-band {
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  text-align: center;
+}
+
+/* ---------- Guide ---------- */
+
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.guide-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-alt);
+}
+
+.guide-card h3 {
+  font-size: 21px;
+}
+
+.guide-card p,
+.guide-card li {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.guide-card ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.dos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+@media (max-width: 700px) {
+  .dos {
+    grid-template-columns: 1fr;
+  }
+}
+
+.do-card {
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--hairline);
+}
+
+.do-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+  margin-bottom: 14px;
+}
+
+.do-card h3 svg {
+  width: 22px;
+  height: 22px;
+}
+
+.do-card ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.do-card.good h3 svg {
+  color: var(--success);
+}
+
+.do-card.bad h3 svg {
+  color: var(--danger);
+}
+
 /* ---------- Auth ---------- */
 
 .auth {
@@ -1265,3 +1605,69 @@ textarea {
   font-size: 12px;
   color: var(--text-2);
 }
+
+/* ---------- Home: feature tiles with product images ---------- */
+
+.tile-copy {
+  display: grid;
+  gap: 8px;
+}
+
+.tile-media {
+  align-content: start;
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+}
+
+.tile-image {
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--stage);
+}
+
+.tile-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--slow) var(--ease-out);
+}
+
+.tile-media:hover .tile-image img {
+  transform: scale(1.03);
+}
+
+.tile-media .tile-copy {
+  padding: 22px 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile-image img {
+    transition: none;
+  }
+}
+
+/* On a white section a white tile would vanish: tiles there take the light grey. */
+.section:not(.section-alt):not(.section-dark) .tile:not(.tile-dark) {
+  background: var(--bg-alt);
+}
+
+.tile-full {
+  grid-column: 1 / -1;
+}
+
+.tile-full .tile-image {
+  aspect-ratio: 21 / 9;
+}
+
+@media (max-width: 900px) {
+  .tile-full {
+    grid-column: 1 / -1;
+  }
+
+  .tile-full .tile-image {
+    aspect-ratio: 16 / 10;
+  }
+}
+
