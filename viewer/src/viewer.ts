@@ -194,6 +194,7 @@ class ViewerImpl implements Viewer {
   private flySpeed = 1;
   private viewLocked = false;
   private readonly keysDown = new Set<string>();
+  private readonly keysUp = new Set<string>(); // let go before a frame read them; dropped after the next steer
   private gamepadSeen = false;
   private steering = false;
   /** Render-on-demand: set whenever the picture may have changed. */
@@ -1109,6 +1110,8 @@ class ViewerImpl implements Viewer {
     const delta = this.timer.getDelta();
     if (this.navigationMode === 'fly' && !this.flight) this.keepTargetClose();
     const steered = !this.viewLocked && this.steer(delta);
+    for (const code of this.keysUp) this.keysDown.delete(code);
+    this.keysUp.clear();
     if (steered) this.needsRender = true;
     else if (this.steering) this.emitter.emit('view-change', this.getView()); // keys or sticks let go
     this.steering = steered;
@@ -1170,7 +1173,9 @@ class ViewerImpl implements Viewer {
         this.needsRender = true;
       });
     };
-    const onKeyUp = (event: KeyboardEvent) => this.keysDown.delete(event.code);
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (this.keysDown.has(event.code)) this.keysUp.add(event.code);
+    };
     const onBlur = () => this.keysDown.clear();
     const onGamepad = () => {
       this.gamepadSeen = true;
@@ -1180,6 +1185,7 @@ class ViewerImpl implements Viewer {
       if (this.navigationMode === 'fly' && !this.viewLocked && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (FLY_KEYS.has(event.code)) {
           this.keysDown.add(event.code);
+          this.keysUp.delete(event.code);
           event.preventDefault();
         }
       }
