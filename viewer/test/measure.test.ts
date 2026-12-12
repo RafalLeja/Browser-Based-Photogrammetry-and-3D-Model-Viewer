@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { boxPlanes, clipBoxBounds, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
 import { formatLength } from '../src/units.ts';
 
 test('a known-size cube gives the correct distances (1 unit = 1 m)', () => {
@@ -53,4 +53,22 @@ test('sectionPlane keeps the low side by default and the high side when flipped'
   assert.equal(keep(flipped, [0, 1.5, 0]), true);
   const x = sectionPlane([-1, 0, 0], [1, 1, 1], 'x', 2, false); // position clamps to 1 -> x = 1
   assert.equal(keep(x, [0.99, 0, 0]), true);
+});
+
+test('a clip box keeps its inside, or cuts it away, on the right side of each plane', () => {
+  // The middle half of a 4 × 2 × 2 model on x, all of y, from the back to the middle on z (to before from).
+  const { min, max } = clipBoxBounds([-2, 0, -1], [2, 2, 1], [0.25, 0, 0.5], [0.75, 1, 0]);
+  assert.deepEqual(min, [-1, 0, -1]);
+  assert.deepEqual(max, [1, 2, 0]);
+  const keeps = (planes: { normal: [number, number, number]; constant: number }[], p: [number, number, number]) =>
+    planes.map((pl) => pl.normal[0] * p[0] + pl.normal[1] * p[1] + pl.normal[2] * p[2] + pl.constant >= 0);
+  // Inside: a point in the box is kept by all six planes, one outside fails at least one.
+  assert.ok(keeps(boxPlanes(min, max, 'inside'), [0, 1, -0.5]).every(Boolean));
+  assert.ok(!keeps(boxPlanes(min, max, 'inside'), [1.5, 1, -0.5]).every(Boolean));
+  // Outside (clipIntersection): a point is cut only when all six planes cut it, so only inside the box.
+  assert.ok(keeps(boxPlanes(min, max, 'outside'), [0, 1, -0.5]).every((kept) => !kept));
+  assert.ok(keeps(boxPlanes(min, max, 'outside'), [1.5, 1, -0.5]).some(Boolean));
+  assert.equal(keptByBox([0, 1, -0.5], min, max, 'inside'), true);
+  assert.equal(keptByBox([0, 1, -0.5], min, max, 'outside'), false);
+  assert.equal(keptByBox([0, 1, 0.5], min, max, 'outside'), true);
 });

@@ -15,7 +15,7 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { dimensionEdges, distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { boxPlanes, clipBoxBounds, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
 import { centroid, pathLength, sliceTriangle } from './geometry';
 import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
@@ -38,6 +38,8 @@ import type {
   RendererBackend,
   ScreenshotOptions,
   SectionOptions,
+  ClipBoxOptions,
+  ClipKeep,
   ToneMappingName,
   Tool,
   TurntableOptions,
@@ -122,6 +124,11 @@ class ViewerImpl implements Viewer {
   /** Holds the current model, so replacing it never touches lights or camera. It also clips sections. */
   private readonly modelRoot = new THREE.ClippingGroup();
   private readonly sectionPlane = new THREE.Plane();
+  /** Holds modelRoot and clips it to a box; nested, so a box and a section work together. */
+  private readonly boxRoot = new THREE.ClippingGroup();
+  private readonly clipBox = new THREE.Box3();
+  private clipKeep: ClipKeep = 'inside';
+  private readonly clipBoxHelper = new THREE.Box3Helper(this.clipBox, 0xffb020);
   private readonly shadow = new ContactShadow();
   private readonly overlay: Overlay;
   private readonly raycaster = new THREE.Raycaster() as THREE.Raycaster & { firstHitOnly?: boolean };
@@ -224,7 +231,11 @@ class ViewerImpl implements Viewer {
 
     this.modelRoot.enabled = false;
     this.modelRoot.clippingPlanes = [this.sectionPlane];
-    this.scene.add(this.modelRoot, this.shadow.mesh);
+    this.boxRoot.enabled = false;
+    this.boxRoot.clippingPlanes = Array.from({ length: 6 }, () => new THREE.Plane());
+    this.boxRoot.add(this.modelRoot);
+    this.clipBoxHelper.visible = false;
+    this.scene.add(this.boxRoot, this.shadow.mesh, this.clipBoxHelper);
     this.boxHelper.visible = false;
     Object.assign(this.boxHelper.material, { transparent: true, opacity: 0.5 });
     this.scene.add(this.boxHelper);
@@ -745,9 +756,38 @@ class ViewerImpl implements Viewer {
       this.sectionPlane.normal.set(...plane.normal);
       this.sectionPlane.constant = plane.constant;
     }
-    this.raycaster.firstHitOnly = !options.enabled; // Hits on the cut-away side must be skipped.
+    this.raycaster.firstHitOnly = !this.clipping(); // Hits on the cut-away side must be skipped.
     this.occlusionStale = true;
     this.needsRender = true;
+  }
+
+  setClipBox(options: ClipBoxOptions): void {
+    this.boxRoot.enabled = options.enabled;
+    this.clipBoxHelper.visible = options.enabled;
+    if (options.enabled) {
+      const { min, max } = clipBoxBounds(toVec3(this.modelBox.min), toVec3(this.modelBox.max), options.from ?? [0, 0, 0], options.to ?? [1, 1, 1]);
+      this.clipBox.min.set(...min);
+      this.clipBox.max.set(...max);
+      this.clipKeep = options.keep ?? 'inside';
+      boxPlanes(min, max, this.clipKeep).forEach((plane, i) => {
+        this.boxRoot.clippingPlanes[i].normal.set(...plane.normal);
+        this.boxRoot.clippingPlanes[i].constant = plane.constant;
+      });
+      this.boxRoot.clipIntersection = this.clipKeep === 'outside';
+    }
+    this.raycaster.firstHitOnly = !this.clipping();
+    this.occlusionStale = true;
+    this.needsRender = true;
+  }
+
+  private clipping(): boolean {
+    return this.modelRoot.enabled || this.boxRoot.enabled;
+  }
+
+  /** Whether a world point is on the part of the model a section or clip box leaves on screen. */
+  private kept(world: THREE.Vector3): boolean {
+    if (this.modelRoot.enabled && this.sectionPlane.distanceToPoint(world) < 0) return false;
+    return !this.boxRoot.enabled || keptByBox(toVec3(world), toVec3(this.clipBox.min), toVec3(this.clipBox.max), this.clipKeep);
   }
 
   screenshot(options?: ScreenshotOptions): Promise<Blob> {
@@ -880,8 +920,10 @@ class ViewerImpl implements Viewer {
     this.modelRoot.clear();
     this.model = null;
     for (const material of Object.values(this.modeMaterials ?? {})) material.dispose();
-    this.boxHelper.geometry.dispose();
-    (this.boxHelper.material as THREE.Material).dispose();
+    for (const helper of [this.boxHelper, this.clipBoxHelper]) {
+      helper.geometry.dispose();
+      (helper.material as THREE.Material).dispose();
+    }
     this.shadow.dispose();
     this.replaceEnvironment(null, null);
     this.pmrem.dispose();
@@ -1156,8 +1198,8 @@ class ViewerImpl implements Viewer {
   }
 
   private firstVisibleHit(hits: THREE.Intersection[]): THREE.Intersection | null {
-    if (!this.modelRoot.enabled) return hits[0] ?? null;
-    return hits.find((hit) => this.sectionPlane.distanceToPoint(hit.point) >= 0) ?? null;
+    if (!this.clipping()) return hits[0] ?? null;
+    return hits.find((hit) => this.kept(hit.point)) ?? null;
   }
 
   private updateOcclusion(): void {
@@ -1181,8 +1223,8 @@ class ViewerImpl implements Viewer {
     const pins: PinView[] = [...this.pins.values()].map((pin) => {
       const world = this.toWorld(pin.position);
       const point = this.project(world);
-      // A pin on the part a section cuts away would float in the air, so it is hidden.
-      if (this.modelRoot.enabled && this.sectionPlane.distanceToPoint(world) < 0) point.visible = false;
+      // A pin on the part a section or clip box cuts away would float in the air, so it is hidden.
+      if (!this.kept(world)) point.visible = false;
       return { id: pin.id, title: pin.title, point, occluded: this.occluded.has(pin.id) };
     });
     const measures: MeasureView[] = this.measurements.flatMap((m) => this.shapeViews(m.id, measurementShapes(m, this.currentUnits)));

@@ -156,6 +156,28 @@ test('a section profile is drawn to scale and the point inspector reads the surf
   await expect(page.getByText('Held. Click again to let go.')).toBeVisible();
 });
 
+test('a clip box keeps part of the model, or cuts it away, and gives its size', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  const canvas = page.locator('.stage canvas');
+  const whole = await canvas.screenshot();
+  await page.getByRole('button', { name: /^Clip box/ }).click();
+  await expect(page.getByRole('tab', { name: 'Inspect' })).toHaveAttribute('aria-selected', 'true');
+  const readout = page.getByText(/^The box: /);
+  await expect(readout).toContainText(' wide × ');
+  const before = await readout.textContent();
+  await page.getByLabel('Height: to').fill('0.5');
+  await expect(readout).not.toHaveText(before!);
+  const lowerHalf = await canvas.screenshot();
+  expect(lowerHalf.equals(whole)).toBe(false);
+  await page.getByRole('button', { name: 'Cut away' }).click();
+  await expect(page.getByRole('button', { name: 'Cut away' })).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(300);
+  expect((await canvas.screenshot()).equals(lowerHalf)).toBe(false);
+  await page.getByRole('button', { name: 'Whole model' }).click();
+  await expect(page.getByLabel('Height: to')).toHaveValue('1');
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);

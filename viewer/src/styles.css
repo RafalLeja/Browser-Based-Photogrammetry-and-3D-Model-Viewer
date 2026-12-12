@@ -3807,3 +3807,18 @@ g[data-hover] path {
   border-radius: 4px;
   border: 1px solid var(--border);
 }
+
+/* ---------- Clip box ---------- */
+
+.clip-axis {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.clip-axis legend {
+  padding: 0;
+  margin-bottom: 2px;
+}

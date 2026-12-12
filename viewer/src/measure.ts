@@ -1,6 +1,6 @@
 // Small maths and formatting helpers for the ruler, pins and camera flights.
 // No three import, so Node can test them.
-import type { SectionAxis, Vec3, ViewState } from './types';
+import type { ClipKeep, SectionAxis, Vec3, ViewState } from './types';
 
 export function distance(a: Vec3, b: Vec3): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -49,6 +49,39 @@ export function sectionPlane(
   normal[i] = sign;
   // three keeps points where normal · p + constant >= 0, so the kept side is behind the normal.
   return { normal, constant: -sign * at };
+}
+
+/** A clip box in world space, from fractions of the model's box; each axis sorted and kept within it. */
+export function clipBoxBounds(min: Vec3, max: Vec3, from: Vec3, to: Vec3): { min: Vec3; max: Vec3 } {
+  const at = (i: number, t: number) => min[i] + (max[i] - min[i]) * Math.min(Math.max(t, 0), 1);
+  const lo = [0, 1, 2].map((i) => at(i, Math.min(from[i], to[i]))) as Vec3;
+  const hi = [0, 1, 2].map((i) => at(i, Math.max(from[i], to[i]))) as Vec3;
+  return { min: lo, max: hi };
+}
+
+/**
+ * The six planes of a box, in three's convention (a plane keeps normal · p + constant >= 0).
+ * To keep the inside they face in; to cut the box away they face out and are used with
+ * clipIntersection, so only points behind all six, inside the box, go.
+ */
+export function boxPlanes(min: Vec3, max: Vec3, keep: ClipKeep): { normal: Vec3; constant: number }[] {
+  const sign = keep === 'inside' ? 1 : -1;
+  return [0, 1, 2].flatMap((i) => {
+    const normal: Vec3 = [0, 0, 0];
+    normal[i] = sign;
+    const opposite: Vec3 = [0, 0, 0];
+    opposite[i] = -sign;
+    return [
+      { normal, constant: -sign * min[i] },
+      { normal: opposite, constant: sign * max[i] },
+    ];
+  });
+}
+
+/** Whether a point survives a clip box. */
+export function keptByBox(point: Vec3, min: Vec3, max: Vec3, keep: ClipKeep): boolean {
+  const inside = point.every((v, i) => v >= min[i] && v <= max[i]);
+  return keep === 'inside' ? inside : !inside;
 }
 
 /**

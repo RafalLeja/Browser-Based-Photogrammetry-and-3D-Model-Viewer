@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
 import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
-import type { InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, ProfileSegment, RenderMode, RendererBackend, Units, Vec3 } from '../index';
+import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, ProfileSegment, RenderMode, RendererBackend, Units, Vec3 } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -901,6 +901,8 @@ export function InspectPanel(props: {
   inspecting: boolean;
   inspected: { point: InspectedPoint | null; held: boolean } | null;
   onInspect: () => void;
+  clipBox: Required<ClipBoxOptions>;
+  onClipBox: (next: Required<ClipBoxOptions>) => void;
 }) {
   const { info } = props;
   const stats = info?.stats;
@@ -935,6 +937,17 @@ export function InspectPanel(props: {
           <Icon name="scan" /> {props.inspecting ? 'Inspecting…' : 'Inspect a point'}
         </button>
         {props.inspecting ? <PointReadout inspected={props.inspected} units={props.units} /> : <p className="muted small">Read the position, direction and colour of any point of the surface.</p>}
+      </Section>
+      <Section title="Clip box">
+        <label className="switch">
+          <input type="checkbox" checked={props.clipBox.enabled} onChange={(event) => props.onClipBox({ ...props.clipBox, enabled: event.target.checked })} disabled={!info} />
+          Clip to a box
+        </label>
+        {props.clipBox.enabled && info ? (
+          <ClipBoxForm box={props.clipBox} size={info.size} units={props.units} onChange={props.onClipBox} />
+        ) : (
+          <p className="muted small">Show only part of the model, or cut a part away, to see inside it.</p>
+        )}
       </Section>
       <Section title="Model">
         <dl className="facts">
@@ -1038,6 +1051,62 @@ function PointReadout(props: { inspected: { point: InspectedPoint | null; held: 
           <Icon name="copy" /> {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
+    </>
+  );
+}
+
+const CLIP_AXES = [
+  [0, 'Width', 'wide'],
+  [2, 'Depth', 'deep'],
+  [1, 'Height', 'high'],
+] as const;
+
+export const WHOLE_BOX: Required<ClipBoxOptions> = { enabled: false, from: [0, 0, 0], to: [1, 1, 1], keep: 'inside' };
+
+/** The clip box's sides as two sliders per axis, and its size in real units. */
+function ClipBoxForm(props: { box: Required<ClipBoxOptions>; size: Vec3; units: Units; onChange: (next: Required<ClipBoxOptions>) => void }) {
+  const { box, size } = props;
+  const side = (i: number) => Math.abs(box.to[i] - box.from[i]) * size[i];
+  const set = (end: 'from' | 'to', i: number, value: number) => {
+    const next = [...box[end]] as Vec3;
+    next[i] = value;
+    props.onChange({ ...box, [end]: next });
+  };
+  return (
+    <>
+      <div className="segmented" role="group" aria-label="Keep">
+        {(['inside', 'outside'] as ClipKeep[]).map((keep) => (
+          <button key={keep} type="button" aria-pressed={box.keep === keep} onClick={() => props.onChange({ ...box, keep })}>
+            {keep === 'inside' ? 'Keep inside' : 'Cut away'}
+          </button>
+        ))}
+      </div>
+      {CLIP_AXES.map(([i, name]) => (
+        <fieldset key={name} className="clip-axis">
+          <legend className="small">
+            {name} <span className="muted">{formatQuantity(side(i), 'length', props.units)}</span>
+          </legend>
+          {(['from', 'to'] as const).map((end) => (
+            <input
+              key={end}
+              className="range"
+              type="range"
+              min={0}
+              max={1}
+              step={0.005}
+              value={box[end][i]}
+              aria-label={`${name}: ${end}`}
+              onChange={(event) => set(end, i, Number(event.target.value))}
+            />
+          ))}
+        </fieldset>
+      ))}
+      <p className="muted small" aria-live="polite">
+        The box: {CLIP_AXES.map(([i, , word]) => `${formatQuantity(side(i), 'length', props.units)} ${word}`).join(' × ')}, {formatQuantity(side(0) * side(1) * side(2), 'volume', props.units)}.
+      </p>
+      <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onChange({ ...WHOLE_BOX, enabled: true, keep: box.keep })}>
+        <Icon name="reset" /> Whole model
+      </button>
     </>
   );
 }

@@ -69,6 +69,7 @@ const PATHS = {
   trend: 'M22 7 13.5 15.5 8.5 10.5 2 17M16 7h6v6',
   scan: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0-2 0M19 12.3a1 1 0 0 0 0-.6 7.5 7.5 0 0 0-14 0 1 1 0 0 0 0 .6 7.5 7.5 0 0 0 14 0',
   printer: 'M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z',
+  crop: 'M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2',
 } as const;
 
 export type IconName = keyof typeof PATHS;

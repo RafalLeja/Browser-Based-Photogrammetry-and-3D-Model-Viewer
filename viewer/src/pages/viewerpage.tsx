@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
 import { MEASURE_KINDS, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
-import type { EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
+import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
 import type { SplatControls } from '../components/splat-stage';
@@ -22,6 +22,7 @@ import {
   NotesPanel,
   OverviewPanel,
   RENDER_MODES,
+  WHOLE_BOX,
   type DraftPin,
   type ExportFormat,
   type MeasureExport,
@@ -86,6 +87,7 @@ const SHORTCUTS: [string, string][] = [
   ['I', 'Inspect a point'],
   ['N', 'Add a note (curators)'],
   ['S', 'Section plane on or off'],
+  ['B', 'Clip box on or off'],
   ['D', 'Overall dimensions on or off'],
   ['1 – 4', 'Colour, clay, wireframe, normals'],
   ['R', 'Reset the view'],
@@ -143,6 +145,7 @@ export function ViewerPage() {
   const [renderMode, setRenderMode] = useState<RenderMode>('standard');
   const [dimensions, setDimensions] = useState(false);
   const [section, setSection] = useState({ enabled: false, axis: 'y' as SectionAxis, position: 0.5, flip: false });
+  const [clipBox, setClipBox] = useState<Required<ClipBoxOptions>>(WHOLE_BOX);
   const [dialog, setDialog] = useState<'share' | 'cite' | 'edit' | 'shortcuts' | null>(null);
   const [shareLink, setShareLink] = useState<{ url: string; embed: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'object' } | { kind: 'note'; id: number } | null>(null);
@@ -196,6 +199,15 @@ export function ViewerPage() {
   useEffect(() => {
     if (viewer && info) viewer.setSection(section);
   }, [viewer, info, section]);
+
+  useEffect(() => {
+    if (viewer && info) viewer.setClipBox(clipBox);
+  }, [viewer, info, clipBox]);
+
+  const toggleClipBox = () => {
+    if (!clipBox.enabled) setTab('inspect');
+    setClipBox((box) => ({ ...box, enabled: !box.enabled }));
+  };
 
   useEffect(() => {
     viewer?.setActivePin(activePin);
@@ -323,13 +335,14 @@ export function ViewerPage() {
       const target = event.target as HTMLElement;
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
-      if (photoreal && ['m', 'n', 'i', 's', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
+      if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
       else if (key === 'i') setTool(tool === 'inspect' ? 'orbit' : 'inspect');
       else if (key === 'n' && curator) setTool(tool === 'annotate' ? 'orbit' : 'annotate');
       else if (key === 'r') resetView();
       else if (key === 'f') toggleFullscreen();
       else if (key === 's') setSection((s) => ({ ...s, enabled: !s.enabled }));
+      else if (key === 'b') toggleClipBox();
       else if (key === 'd') setDimensions((on) => !on);
       else if (key === '?') setDialog('shortcuts');
       else if (['1', '2', '3', '4'].includes(key)) setRenderMode(RENDER_MODES[Number(key) - 1].mode);
@@ -658,6 +671,7 @@ export function ViewerPage() {
             <DockButton icon="pin" label="Add note" shortcut="N" pressed={tool === 'annotate'} onClick={() => setTool(tool === 'annotate' ? 'orbit' : 'annotate')} disabled={!info || Boolean(photoreal)} />
           ) : null}
           <DockButton icon="section" label="Section" shortcut="S" pressed={section.enabled} onClick={() => setSection((s) => ({ ...s, enabled: !s.enabled }))} disabled={!info || Boolean(photoreal)} />
+          <DockButton icon="crop" label="Clip box" shortcut="B" pressed={clipBox.enabled} onClick={toggleClipBox} disabled={!info || Boolean(photoreal)} />
           <DockButton icon="box" label="Dimensions" shortcut="D" pressed={dimensions} onClick={() => setDimensions((on) => !on)} disabled={!info || Boolean(photoreal)} />
           <span className="dock-divider" />
           <DockButton icon="reset" label="Reset view" shortcut="R" onClick={resetView} disabled={!info} />
@@ -815,6 +829,8 @@ export function ViewerPage() {
               inspecting={tool === 'inspect'}
               inspected={inspected}
               onInspect={() => setTool(tool === 'inspect' ? 'orbit' : 'inspect')}
+              clipBox={clipBox}
+              onClipBox={setClipBox}
             />
           )}
         </div>

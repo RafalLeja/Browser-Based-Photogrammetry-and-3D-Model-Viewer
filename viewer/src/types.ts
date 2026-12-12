@@ -124,6 +124,21 @@ export interface SectionOptions {
   flip?: boolean;
 }
 
+/** 'inside' keeps only what is in the clip box; 'outside' cuts the box away. */
+export type ClipKeep = 'inside' | 'outside';
+
+export interface ClipBoxOptions {
+  enabled: boolean;
+  /**
+   * The box's low and high corners as fractions of the model's bounding box on each axis
+   * (x, y, z): [0, 0, 0] to [1, 1, 1] is the whole model.
+   */
+  from?: Vec3;
+  to?: Vec3;
+  /** Default 'inside'. */
+  keep?: ClipKeep;
+}
+
 export interface ScreenshotOptions {
   /** Image type for canvas.toBlob, e.g. 'image/webp' (default) or 'image/png'. */
   type?: string;
@@ -368,6 +383,8 @@ export interface Viewer {
   exportModel(format: 'stl' | 'obj', options?: ExportOptions): Promise<Blob>;
   /** Cut the model open with a plane, to look inside. */
   setSection(options: SectionOptions): void;
+  /** Clips the model to a box (or cuts a box out of it), drawn as an outline. Works with a section. */
+  setClipBox(options: ClipBoxOptions): void;
   /** The current view as an image, without pins and labels. */
   screenshot(options?: ScreenshotOptions): Promise<Blob>;
   /**
