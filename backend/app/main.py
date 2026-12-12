@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.health import router as health_router
+from app.api.routes.uploads import router as uploads_router
 from app.core.config import Settings
 from app.core.logging_config import setup_logging
 from app.core.security import RateLimiter
@@ -48,7 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessions
+    app.state.worker = None
     app.state.login_limiter = RateLimiter(settings.login_attempts_per_minute, 60)
+    app.state.upload_limiter = RateLimiter(settings.uploads_per_hour, 3600)
 
     allowed_origins = set(settings.cors_origins)
 
@@ -79,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for router in (
         health_router,
         auth_router,
+        uploads_router,
     ):
         app.include_router(router, prefix="/api/v1")
     return app
