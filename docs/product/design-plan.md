@@ -53,7 +53,7 @@ summaries, and we say so.
 | **Polycam** (capture app with web platform) | Capture to share in one product; a ruler on the free tier, advanced measurement on business plans; many export formats; public and private links. | A built-in ruler for everyone, shareable links. | We focus on objects and institutions, not rooms and floor plans. |
 | **RealityScan** (Epic Games) | Capture coaching: AR guidance shows where more photos are needed, a quality mode colours poorly covered areas, and the rule that every surface point should appear in at least two good photos. | A capture guide with that rule, and a live coverage meter while photos are added. | Coaching in a phone camera view is roadmap; today the browser checks the photo set before upload. |
 | **KIRI Engine** | Cross-platform photogrammetry with mesh export; modes for difficult, featureless objects. | Plain-language advice about difficult surfaces in the guide. | Fully browser-based for visitors; reconstruction runs on our server. |
-| **Luma AI** | Gaussian-splat showcases with striking visual quality. | The bar for first impressions: the landing page opens on a live model. | Mesh-first: measurable, editable and exportable geometry, which splats are weaker at. |
+| **Luma** | Gaussian-splat showcases with striking visual quality. | The bar for first impressions: the landing page opens on a live model. | Mesh-first: measurable, editable and exportable geometry, which splats are weaker at. |
 
 **Positioning.** Sketchfab-quality viewing and sharing, RealityScan-style capture guidance, and
 Polycam-style measurement, combined into one browser workflow aimed at collections.
@@ -176,7 +176,7 @@ pitch.*
 - Sketchfab Viewer API and annotations: https://sketchfab.com/developers/viewer/functions ; https://help.sketchfab.com/en/articles/16152039-camera-limits-and-annotations ; embed settings: https://sketchfab.com/blogs/community/discover-our-new-embed-settings
 - Polycam pricing and features: https://poly.cam/pricing
 - RealityScan step-by-step guide and AR guidance: https://dev.epicgames.com/documentation/realityscan-mobile/RealityScan-Step-by-Step-Guide ; https://digitalproduction.com/2025/11/21/realityscan-mobile-1-8-with-tools-for-on-the-go-scanning/
-- KIRI Engine and Luma AI comparison (vendor-written, read with care): https://www.kiriengine.app/blog/comparison/kiri-engine-vs-luma ; 3D scanner app roundup: https://www.3dmag.com/3d-scanners/best-3d-scanning-apps-in-2025/
+- KIRI Engine and Luma comparison (vendor-written, read with care): https://www.kiriengine.app/blog/comparison/kiri-engine-vs-luma ; 3D scanner app roundup: https://www.3dmag.com/3d-scanners/best-3d-scanning-apps-in-2025/
 - Smithsonian Voyager overview: https://smithsonian.github.io/dpo-voyager/explorer/overview ; how to use the 3D viewer: https://3d.si.edu/how-use-3d-viewer
 - Sketchfab Model Inspector (wireframe, MatCap, normals): https://help.sketchfab.com/en/articles/16152718 ; https://sketchfab.com/blogs/community/inspect-models-and-textures-like-never-before/
 - 3DHOP: https://vcg.isti.cnr.it/3dhop/howto.php ; comparison viewer example: https://virtual-collections.naturalsciences.be/3DHOPs/comparison_viewer.html
