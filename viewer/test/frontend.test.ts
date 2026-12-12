@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { errorMessage } from '../src/api.ts';
 import { escapeHtml, formatBytes, formatCount, formatDimensions, formatDuration, formatRelative, initials, safeNext } from '../src/lib/format.ts';
+import { stageStates } from '../src/lib/jobs.ts';
 import { coverageLevel, readyToUpload, selectPhotos, type FileLike } from '../src/lib/photos.ts';
 
 const photo = (name: string, size = 1000, type = 'image/jpeg'): FileLike => ({ name, size, type });
@@ -69,6 +70,14 @@ test('readyToUpload needs enough photos unless a zip is included', () => {
 
 test('coverageLevel rewards more overlapping photos', () => {
   assert.deepEqual([2, 3, 19, 20, 49, 50].map(coverageLevel), [0, 1, 1, 2, 2, 3]);
+});
+
+test('stageStates marks finished, running, failed and pending stages', () => {
+  const stages = [{ key: 'upload' }, { key: 'features' }, { key: 'matching' }];
+  assert.deepEqual(stageStates({ status: 'running', stage: 'features' }, stages), ['done', 'active', 'pending']);
+  assert.deepEqual(stageStates({ status: 'failed', stage: 'matching' }, stages), ['done', 'done', 'failed']);
+  assert.deepEqual(stageStates({ status: 'queued', stage: null }, stages), ['pending', 'pending', 'pending']);
+  assert.deepEqual(stageStates({ status: 'done', stage: 'matching' }, stages), ['done', 'done', 'done']);
 });
 
 test('errorMessage reads FastAPI errors and falls back to plain words', () => {

@@ -1,12 +1,13 @@
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
-import { AuthProvider } from './auth';
+import { AuthProvider, RequireCurator } from './auth';
 import { Shell } from './components/layout';
 import { CommandPalette } from './components/palette';
 import { ToastProvider } from './components/ui';
 import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
+import { JobPage, JobsPage } from './pages/jobs';
 import { Login, NotFound } from './pages/misc';
 import { Upload } from './pages/upload';
 import { ViewerPage } from './pages/viewerpage';
@@ -35,6 +36,22 @@ export default function App() {
               <Route path="/guide" element={<Guide />} />
               <Route path="/login" element={<Login />} />
               <Route path="/upload" element={<Upload />} />
+              <Route
+                path="/jobs"
+                element={
+                  <RequireCurator>
+                    <JobsPage />
+                  </RequireCurator>
+                }
+              />
+              <Route
+                path="/jobs/:id"
+                element={
+                  <RequireCurator>
+                    <JobPage />
+                  </RequireCurator>
+                }
+              />
               <Route path="/viewer" element={<ViewerPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
