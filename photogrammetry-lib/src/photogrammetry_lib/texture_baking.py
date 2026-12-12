@@ -1,4 +1,6 @@
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import bpy
@@ -149,7 +151,7 @@ def _clear_scene():
             bpy.data.images.remove(image)
 
 
-def bake_texture(texture_dir_path: Path):
+def export_glb(texture_dir_path: Path) -> None:
     mesh_path = texture_dir_path / "mesh.ply"
     texture_path = texture_dir_path / "texture.png"
     output_path = texture_dir_path / "mesh.glb"
@@ -170,3 +172,20 @@ def bake_texture(texture_dir_path: Path):
         use_selection=True,
         export_image_format="AUTO",
     )
+
+
+def bake_texture(texture_dir_path: Path) -> None:
+    """Export the GLB in a separate process.
+
+    ``bpy.context`` is only fully populated on the thread that imported bpy. The pipeline runs
+    its steps in worker threads, where the glTF exporter fails because the context has no
+    window or active object, so the export gets its own process and main thread.
+    """
+    subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(texture_dir_path)],
+        check=True,
+    )
+
+
+if __name__ == "__main__":
+    export_glb(Path(sys.argv[1]))
