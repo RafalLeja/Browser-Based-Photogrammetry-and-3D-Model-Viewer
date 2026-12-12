@@ -7,6 +7,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { color, instancedBufferAttribute, mix, modelWorldMatrix, positionWorld, uniform, vec3, vec4 } from 'three/tsl';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -15,7 +16,7 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { boxPlanes, cameraPathView, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { ELEVATION_COLORS, boxPlanes, cameraPathView, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
 import { centroid, pathLength, sliceTriangle } from './geometry';
 import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
@@ -204,8 +205,12 @@ class ViewerImpl implements Viewer {
   private occlusionStale = false;
   private mode: RenderMode = 'standard';
   /** Each mesh's own material while another render mode replaces it. */
-  private readonly ownMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
-  private modeMaterials: { clay: THREE.Material; normals: THREE.Material; wire: THREE.Material } | null = null;
+  private readonly ownMaterials = new Map<THREE.Mesh | THREE.Points, THREE.Material | THREE.Material[]>();
+  private modeMaterials: { clay: THREE.Material; normals: THREE.Material; wire: THREE.Material; elevation: THREE.Material; elevationPoints: THREE.Material } | null = null;
+  private readonly elevationLow = uniform(0);
+  private readonly elevationHigh = uniform(1);
+  private elevationRange: [number, number] = [0, 1];
+  private readonly pointSize = uniform(1);
   private showDimensions = false;
   private readonly boxHelper = new THREE.Box3Helper(new THREE.Box3(), 0xffffff);
 
@@ -290,6 +295,7 @@ class ViewerImpl implements Viewer {
     this.controls.addEventListener('end', () => this.emitter.emit('view-change', this.getView()));
 
     this.raycaster.firstHitOnly = true;
+    this.raycaster.layers.enable(1); // point clouds drawn as bigger points, see updatePointSprites
 
     // Created after init() and reused, because it holds its own GPU resources.
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -407,6 +413,7 @@ class ViewerImpl implements Viewer {
     this.model = model;
     this.modelBox = box.clone();
     this.boxHelper.box.copy(box);
+    this.setElevationRange(...this.elevationRange);
     if (options?.unitScale !== undefined) this.setUnits({ scale: options.unitScale });
     else if (options?.trueScale !== undefined) this.setUnits({ scale: options.trueScale ? 1 : null });
     this.applyRenderMode(this.mode);
@@ -471,6 +478,71 @@ class ViewerImpl implements Viewer {
     this.mode = mode;
     this.applyRenderMode(mode);
     this.needsRender = true;
+  }
+
+  setElevationRange(from: number, to: number): void {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) return;
+    this.elevationRange = [Math.min(from, to), Math.max(from, to)];
+    const { min, max } = this.modelBox;
+    this.elevationLow.value = min.y + (max.y - min.y) * this.elevationRange[0];
+    this.elevationHigh.value = min.y + (max.y - min.y) * this.elevationRange[1];
+    this.needsRender = true;
+  }
+
+  setPointSize(pixels: number): void {
+    if (!Number.isFinite(pixels)) return;
+    const was = this.pointSize.value;
+    this.pointSize.value = THREE.MathUtils.clamp(pixels, 1, 10);
+    if ((was > 1) !== (this.pointSize.value > 1)) this.updatePointSprites();
+    this.needsRender = true;
+  }
+
+  /** Colour by height: the elevation colours, spread between the elevation range's low and high. */
+  private elevationColor(height: typeof positionWorld.y) {
+    const t = height.sub(this.elevationLow).div(this.elevationHigh.sub(this.elevationLow).max(1e-9)).clamp(0, 1);
+    const steps = ELEVATION_COLORS.length - 1;
+    const stops = ELEVATION_COLORS.map((hex) => new THREE.Color(hex)).map(({ r, g, b }) => vec3(r, g, b)); // linear, as shaders want
+    let shade = mix(stops[0], stops[1], t.mul(steps).clamp(0, 1));
+    for (let i = 2; i <= steps; i++) shade = mix(shade, stops[i], t.mul(steps).sub(i - 1).clamp(0, 1));
+    return shade;
+  }
+
+  /**
+   * WebGPU draws point primitives 1 pixel wide, so bigger points are drawn as one instanced
+   * square each, over the 1-pixel points, which stay for picking.
+   */
+  private updatePointSprites(): void {
+    if (!this.model) return;
+    this.model.traverse((object) => {
+      const points = object as THREE.Points;
+      if (!points.isPoints || points.userData.helper) return;
+      for (const child of [...points.children]) {
+        if (!child.userData.pointSprite) continue;
+        points.remove(child);
+        (child as THREE.Sprite).material.dispose();
+      }
+      points.layers.set(0);
+      if (this.pointSize.value <= 1) return;
+      const position = points.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const colors = points.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+      const material = new THREE.PointsNodeMaterial({ sizeAttenuation: false });
+      // Instanced copies over the same arrays: a plain attribute would not step once per point.
+      const at = instancedBufferAttribute(new THREE.InstancedBufferAttribute(position.array, position.itemSize), 'vec3');
+      material.positionNode = at;
+      material.sizeNode = this.pointSize;
+      const own = (this.ownMaterials.get(points) ?? points.material) as THREE.PointsMaterial;
+      const centre = at as unknown as ReturnType<typeof vec3>; // the typings lose the attribute's node type
+      if (this.mode === 'elevation') material.colorNode = this.elevationColor(modelWorldMatrix.mul(vec4(centre, 1)).y);
+      else if (colors) material.colorNode = instancedBufferAttribute(new THREE.InstancedBufferAttribute(colors.array, colors.itemSize, colors.normalized), 'vec3');
+      else material.colorNode = color(own.color ?? new THREE.Color(1, 1, 1));
+      const sprite = new THREE.Sprite(material);
+      sprite.count = position.count;
+      sprite.frustumCulled = false;
+      sprite.raycast = () => {};
+      sprite.userData = { helper: true, pointSprite: true }; // not part of the model: skipped by statistics and export
+      points.add(sprite);
+      points.layers.set(1); // the 1-pixel points hide from the camera but not from picking (raycaster layer 1)
+    });
   }
 
   setDimensions(show: boolean): void {
@@ -1577,20 +1649,32 @@ class ViewerImpl implements Viewer {
       for (const child of [...mesh.children]) if (child.userData.helper) mesh.remove(child);
     }
     this.ownMaterials.clear();
-    if (mode === 'standard' || !this.model) return;
+    if (mode === 'standard' || !this.model) {
+      this.updatePointSprites();
+      return;
+    }
     this.modeMaterials ??= {
       // Matte and colourless, so only the shape speaks. Pushed back a little, so wireframe lines drawn
       // at the same depth win.
       clay: new THREE.MeshStandardMaterial({ color: '#b9b3aa', roughness: 0.9, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
       normals: new THREE.MeshNormalMaterial({ side: THREE.DoubleSide }),
       wire: new THREE.MeshBasicMaterial({ color: '#1d1d1f', wireframe: true, transparent: true, opacity: 0.22, depthWrite: false }),
+      // Lit, so the shape still reads through the colours.
+      elevation: Object.assign(new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0, side: THREE.DoubleSide }), { colorNode: this.elevationColor(positionWorld.y) }),
+      elevationPoints: Object.assign(new THREE.PointsNodeMaterial({ sizeAttenuation: false }), { colorNode: this.elevationColor(positionWorld.y) }),
     };
     const materials = this.modeMaterials;
     this.model.traverse((object) => {
+      const points = object as THREE.Points;
+      if (points.isPoints && !points.userData.helper && mode === 'elevation') {
+        this.ownMaterials.set(points, points.material);
+        points.material = materials.elevationPoints;
+        return;
+      }
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData.helper) return;
       this.ownMaterials.set(mesh, mesh.material);
-      mesh.material = mode === 'normals' ? materials.normals : materials.clay;
+      mesh.material = mode === 'normals' ? materials.normals : mode === 'elevation' ? materials.elevation : materials.clay;
       if (mode === 'wireframe') {
         const wire = new THREE.Mesh(mesh.geometry, materials.wire);
         wire.userData.helper = true; // Not part of the model: skipped by picking, statistics and export.
@@ -1598,6 +1682,7 @@ class ViewerImpl implements Viewer {
         mesh.add(wire);
       }
     });
+    this.updatePointSprites();
   }
 
   /** The canvas pixels the model covers, padded and widened to `aspect`; null if it is off screen. */

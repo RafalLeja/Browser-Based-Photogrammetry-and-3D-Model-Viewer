@@ -22,6 +22,7 @@ import {
   NotesPanel,
   OverviewPanel,
   RENDER_MODES,
+  type Backdrop,
   ViewPanel,
   CameraPathSection,
   type CameraPath,
@@ -95,7 +96,7 @@ const SHORTCUTS: [string, string][] = [
   ['B', 'Clip box on or off'],
   ['W A S D, Q E', 'Fly, after choosing Fly in the View panel'],
   ['D', 'Overall dimensions on or off'],
-  ['1 – 4', 'Colour, clay, wireframe, normals'],
+  ['1 – 5', 'Colour, clay, wireframe, normals, elevation'],
   ['R', 'Reset the view'],
   ['F', 'Full screen'],
   ['Arrow keys', 'Pan, with the 3D view focused'],
@@ -105,6 +106,17 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 const UNIT_KEY = 'vitrine.lengthUnit';
+const BACKDROP_KEY = 'vitrine.backdrop';
+const BACKDROP_COLORS: Record<Backdrop, string | undefined> = { gradient: undefined, black: '#000000', grey: '#6e6e73', white: '#ffffff' };
+
+function storedBackdrop(): Backdrop {
+  try {
+    const saved = localStorage.getItem(BACKDROP_KEY) as Backdrop | null;
+    return saved && saved in BACKDROP_COLORS ? saved : 'gradient';
+  } catch {
+    return 'gradient';
+  }
+}
 
 /** The camera path kept for this object in this browser, or an empty one. */
 function storedPath(key: string): CameraPath {
@@ -166,6 +178,9 @@ export function ViewerPage() {
   const [clipBox, setClipBox] = useState<Required<ClipBoxOptions>>(WHOLE_BOX);
   const [camera, setCamera] = useState<CameraSettings>(DEFAULT_CAMERA);
   const [gamepad, setGamepad] = useState(false);
+  const [elevation, setElevation] = useState<[number, number]>([0, 1]);
+  const [pointSize, setPointSize] = useState(1);
+  const [backdrop, setBackdrop] = useState<Backdrop>(storedBackdrop);
   const pathKey = `vitrine.cameraPath.${objectId}`;
   const [cameraPath, setCameraPath] = useState<CameraPath>(() => storedPath(pathKey));
   const [dialog, setDialog] = useState<'share' | 'cite' | 'edit' | 'shortcuts' | null>(null);
@@ -225,6 +240,22 @@ export function ViewerPage() {
   useEffect(() => {
     if (viewer && info) viewer.setClipBox(clipBox);
   }, [viewer, info, clipBox]);
+
+  useEffect(() => {
+    viewer?.setElevationRange(...elevation);
+  }, [viewer, info, elevation]);
+
+  useEffect(() => {
+    viewer?.setPointSize(pointSize);
+  }, [viewer, info, pointSize]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BACKDROP_KEY, backdrop);
+    } catch {
+      // Not kept in this browser.
+    }
+  }, [backdrop]);
 
   useEffect(() => {
     if (!viewer) return;
@@ -410,7 +441,7 @@ export function ViewerPage() {
       const target = event.target as HTMLElement;
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
-      if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
+      if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4', '5'].includes(key)) return; // tools of the mesh view
       if (camera.navigation === 'fly' && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return; // flying
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
       else if (key === 'i') setTool(tool === 'inspect' ? 'orbit' : 'inspect');
@@ -421,7 +452,7 @@ export function ViewerPage() {
       else if (key === 'b') toggleClipBox();
       else if (key === 'd') setDimensions((on) => !on);
       else if (key === '?') setDialog('shortcuts');
-      else if (['1', '2', '3', '4'].includes(key)) setRenderMode(RENDER_MODES[Number(key) - 1].mode);
+      else if (['1', '2', '3', '4', '5'].includes(key)) setRenderMode(RENDER_MODES[Number(key) - 1].mode);
       else return;
       event.preventDefault();
     }
@@ -510,7 +541,7 @@ export function ViewerPage() {
 
   async function saveImage() {
     if (!viewer) return;
-    save(await viewer.screenshot({ type: 'image/png' }), 'png');
+    save(await viewer.screenshot({ type: 'image/png', background: BACKDROP_COLORS[backdrop] }), 'png');
   }
 
   async function exportModel(format: ExportFormat) {
@@ -625,7 +656,7 @@ export function ViewerPage() {
 
   return (
     <div className="object-layout">
-      <section className="stage" ref={stageRef} aria-label="3D view">
+      <section className="stage" ref={stageRef} aria-label="3D view" data-backdrop={backdrop}>
         {data && data.model_url ? (
           <ModelStage
             url={data.model_url}
@@ -910,6 +941,8 @@ export function ViewerPage() {
             </ViewPanel>
           ) : tab === 'light' ? (
             <LightPanel
+              backdrop={backdrop}
+              onBackdrop={setBackdrop}
               light={light}
               autoRotate={autoRotate}
               sweeping={sweeping}
@@ -935,6 +968,10 @@ export function ViewerPage() {
               onInspect={() => setTool(tool === 'inspect' ? 'orbit' : 'inspect')}
               clipBox={clipBox}
               onClipBox={setClipBox}
+              elevation={elevation}
+              onElevation={setElevation}
+              pointSize={pointSize}
+              onPointSize={setPointSize}
             />
           )}
         </div>

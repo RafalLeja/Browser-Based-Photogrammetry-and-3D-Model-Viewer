@@ -1,5 +1,5 @@
 export { createViewer } from './viewer';
-export { cameraPathView, isViewState, mirrorView, subjectCrop } from './measure';
+export { ELEVATION_COLORS, cameraPathView, isViewState, mirrorView, subjectCrop } from './measure';
 export { azimuth, compassPoint } from './geometry';
 export { LENGTH_UNITS, formatAngle, formatArea, formatLength, formatQuantity, formatVolume, parseLength, scaleFromKnownLength } from './units';
 export type * from './types';

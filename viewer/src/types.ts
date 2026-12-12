@@ -199,9 +199,10 @@ export interface ModelStats {
 /**
  * How surfaces are drawn: 'standard' with their own materials, 'clay' as matte grey to read the
  * shape without colour, 'wireframe' as clay with the triangle edges, 'normals' coloured by
- * surface direction. Point clouds always keep their colours.
+ * surface direction, 'elevation' coloured by height (point clouds too; ELEVATION_COLORS from
+ * low to high). Point clouds keep their colours in the other modes.
  */
-export type RenderMode = 'standard' | 'clay' | 'wireframe' | 'normals';
+export type RenderMode = 'standard' | 'clay' | 'wireframe' | 'normals' | 'elevation';
 
 export interface ModelInfo {
   url: string;
@@ -376,6 +377,10 @@ export interface Viewer {
   setFlySpeed(multiple: number): void;
   /** Holds the camera still: pointer, keys and controller no longer move it. The tools still work. */
   setViewLocked(locked: boolean): void;
+  /** The heights the elevation colours span, as fractions of the model's height (default 0 to 1). */
+  setElevationRange(from: number, to: number): void;
+  /** Point size in pixels for point clouds, 1 to 10 (default 1). */
+  setPointSize(pixels: number): void;
   readonly tool: Tool;
   /** Choose what the measure tool measures. A measurement in progress is dropped. */
   setMeasureKind(kind: MeasureKind): void;

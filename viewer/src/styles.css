@@ -3881,3 +3881,27 @@ g[data-hover] path {
 .compass-rose .compass-w {
   --bearing: 270deg;
 }
+
+/* ---------- Appearance: elevation colours and backdrops ---------- */
+
+.elevation-legend {
+  display: grid;
+  gap: 4px;
+}
+
+.elevation-bar {
+  height: 10px;
+  border-radius: 5px;
+}
+
+.stage[data-backdrop='black'] {
+  background: #000;
+}
+
+.stage[data-backdrop='grey'] {
+  background: #6e6e73;
+}
+
+.stage[data-backdrop='white'] {
+  background: #fff;
+}

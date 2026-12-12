@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import { LENGTH_UNITS, MEASURE_KINDS, cameraPathView, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
+import { ELEVATION_COLORS, LENGTH_UNITS, MEASURE_KINDS, cameraPathView, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
 import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
@@ -1060,6 +1060,8 @@ function Slider(props: { id: string; label: string; value: number; min: number; 
 }
 
 export function LightPanel(props: {
+  backdrop: Backdrop;
+  onBackdrop: (backdrop: Backdrop) => void;
   light: LightState;
   autoRotate: boolean;
   sweeping: boolean;
@@ -1104,6 +1106,13 @@ export function LightPanel(props: {
             Show studio backdrop
           </label>
         ) : null}
+        <div className="segmented" role="group" aria-label="Background">
+          {BACKDROPS.map((item) => (
+            <button key={item.value} type="button" aria-pressed={props.backdrop === item.value} onClick={() => props.onBackdrop(item.value)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="group">
         <h3 className="group-title">Exposure and light</h3>
@@ -1133,6 +1142,15 @@ export const RENDER_MODES: { mode: RenderMode; label: string; icon: IconName; hi
   { mode: 'clay', label: 'Clay', icon: 'sphere', hint: 'Matte grey: the shape alone, without colour' },
   { mode: 'wireframe', label: 'Wireframe', icon: 'grid', hint: 'The triangles of the mesh' },
   { mode: 'normals', label: 'Normals', icon: 'compass', hint: 'Coloured by the direction each surface faces' },
+  { mode: 'elevation', label: 'Elevation', icon: 'layers', hint: 'Coloured by height, from violet low down to yellow high up' },
+];
+
+export type Backdrop = 'gradient' | 'black' | 'grey' | 'white';
+export const BACKDROPS: { value: Backdrop; label: string }[] = [
+  { value: 'gradient', label: 'Gradient' },
+  { value: 'black', label: 'Black' },
+  { value: 'grey', label: 'Grey' },
+  { value: 'white', label: 'White' },
 ];
 
 export function InspectPanel(props: {
@@ -1149,6 +1167,10 @@ export function InspectPanel(props: {
   onInspect: () => void;
   clipBox: Required<ClipBoxOptions>;
   onClipBox: (next: Required<ClipBoxOptions>) => void;
+  elevation: [number, number];
+  onElevation: (range: [number, number]) => void;
+  pointSize: number;
+  onPointSize: (pixels: number) => void;
 }) {
   const { info } = props;
   const stats = info?.stats;
@@ -1164,7 +1186,7 @@ export function InspectPanel(props: {
               className="mode"
               aria-pressed={props.renderMode === item.mode}
               onClick={() => props.onRenderMode(item.mode)}
-              disabled={!info || points}
+              disabled={!info || (points && item.mode !== 'standard' && item.mode !== 'elevation')}
               title={`${item.hint} (${index + 1})`}
             >
               <Icon name={item.icon} />
@@ -1172,7 +1194,13 @@ export function InspectPanel(props: {
             </button>
           ))}
         </div>
-        <p className="muted small">{points ? 'A point cloud is always drawn with its own colours.' : RENDER_MODES.find((m) => m.mode === props.renderMode)?.hint}</p>
+        <p className="muted small">
+          {points && props.renderMode !== 'elevation' ? 'A point cloud is drawn with its own colours, or by height.' : RENDER_MODES.find((m) => m.mode === props.renderMode)?.hint}
+        </p>
+        {props.renderMode === 'elevation' && info ? <ElevationLegend info={info} range={props.elevation} units={props.units} onChange={props.onElevation} /> : null}
+        {points ? (
+          <Slider id="point-size" label="Point size" value={props.pointSize} min={1} max={10} step={1} format={(v) => `${v} px`} onChange={props.onPointSize} />
+        ) : null}
         <label className="switch">
           <input type="checkbox" checked={props.dimensions} onChange={(event) => props.onDimensions(event.target.checked)} disabled={!info} />
           Show overall dimensions
@@ -1354,5 +1382,23 @@ function ClipBoxForm(props: { box: Required<ClipBoxOptions>; size: Vec3; units: 
         <Icon name="reset" /> Whole model
       </button>
     </>
+  );
+}
+
+/** The elevation colours as a bar with the heights they span, and where they start and end. */
+function ElevationLegend(props: { info: ModelInfo; range: [number, number]; units: Units; onChange: (range: [number, number]) => void }) {
+  const { info, range } = props;
+  const bottom = info.center[1] - info.size[1] / 2;
+  const height = (t: number) => formatQuantity(bottom + info.size[1] * t, 'length', props.units);
+  return (
+    <div className="elevation-legend">
+      <div className="elevation-bar" style={{ background: `linear-gradient(to right, ${ELEVATION_COLORS.join(', ')})` }} aria-hidden="true" />
+      <div className="row row-between muted small">
+        <span>{height(range[0])}</span>
+        <span>{height(range[1])}</span>
+      </div>
+      <input className="range" type="range" min={0} max={1} step={0.01} value={range[0]} aria-label="Elevation colours from" onChange={(event) => props.onChange([Number(event.target.value), range[1]])} />
+      <input className="range" type="range" min={0} max={1} step={0.01} value={range[1]} aria-label="Elevation colours to" onChange={(event) => props.onChange([range[0], Number(event.target.value)])} />
+    </div>
   );
 }

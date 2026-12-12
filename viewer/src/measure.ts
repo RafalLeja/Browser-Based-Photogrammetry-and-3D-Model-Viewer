@@ -73,6 +73,9 @@ export function sectionPlane(
   return { normal, constant: -sign * at };
 }
 
+/** The elevation colours from low to high (viridis: even steps of lightness, readable in grey and by most colour-blind eyes). */
+export const ELEVATION_COLORS = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725'];
+
 /** A game controller axis with a dead zone: 0 near the centre, then rising from 0 to ±1. */
 export function deadZone(value: number, zone = 0.15): number {
   const size = Math.abs(value);

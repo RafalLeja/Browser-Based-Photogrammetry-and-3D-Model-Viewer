@@ -247,6 +247,50 @@ test('a camera path keeps views, plays through them, scrubs, and saves as a vide
   await expect(page.getByRole('button', { name: 'Remove view 2' })).toBeVisible();
 });
 
+test('elevation colours with a legend, and a plain backdrop', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  const canvas = page.locator('.stage canvas');
+  const colour = await canvas.screenshot();
+  await page.getByRole('tab', { name: 'Inspect' }).click();
+  await page.locator('.stage canvas').click(); // focus away from the panel
+  await page.keyboard.press('5');
+  await expect(page.getByRole('button', { name: 'Elevation' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Elevation colours from')).toBeVisible();
+  expect((await canvas.screenshot()).equals(colour)).toBe(false);
+  await page.getByLabel('Elevation colours to').fill('0.5');
+
+  await page.getByRole('tab', { name: 'Light' }).click();
+  await page.getByRole('group', { name: 'Background' }).getByRole('button', { name: 'White' }).click();
+  await expect(page.locator('.stage')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+});
+
+test('a point cloud gets bigger points and colours by height', async ({ page, request }) => {
+  // A 40 × 40 grid of coloured points on a slope, served in place of the helmet.
+  const rows: string[] = [];
+  for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) rows.push(`${i / 40 - 0.5} ${j / 80} ${j / 40 - 0.5} ${i * 6} 120 ${255 - j * 6}`);
+  const ply = ['ply', 'format ascii 1.0', `element vertex ${rows.length}`, 'property float x', 'property float y', 'property float z', 'property uchar red', 'property uchar green', 'property uchar blue', 'end_header', ...rows, ''].join('\n');
+  const id = await helmetId(request);
+  await page.route('**/e2e-cloud.ply', (route) => route.fulfill({ body: ply, contentType: 'application/octet-stream' }));
+  await page.route(`**/api/v1/objects/${id}`, async (route) => {
+    const response = await route.fetch();
+    const object = await response.json();
+    await route.fulfill({ response, json: { ...object, model_url: '/e2e-cloud.ply', model_format: 'ply', splat_url: null } });
+  });
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  await page.getByRole('tab', { name: 'Inspect' }).click();
+  const canvas = page.locator('.stage canvas');
+  const small = await canvas.screenshot();
+  await page.getByLabel('Point size').fill('6');
+  await expect(page.locator('output[for="point-size"]')).toHaveText('6 px');
+  await expect.poll(async () => (await canvas.screenshot()).equals(small)).toBe(false);
+  const big = await canvas.screenshot();
+  await expect(page.getByRole('button', { name: 'Clay' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Elevation' }).click();
+  await expect.poll(async () => (await canvas.screenshot()).equals(big)).toBe(false);
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);
