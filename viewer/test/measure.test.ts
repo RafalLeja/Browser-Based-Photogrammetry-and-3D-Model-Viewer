@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boxPlanes, clipBoxBounds, deadZone, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { boxPlanes, cameraPathView, clipBoxBounds, deadZone, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
+import type { ViewState } from '../src/types.ts';
 import { formatLength } from '../src/units.ts';
 
 test('a known-size cube gives the correct distances (1 unit = 1 m)', () => {
@@ -80,4 +81,21 @@ test('a game controller stick rests at zero and reaches one at full tilt', () =>
   assert.equal(deadZone(-1), -1);
   assert.ok(Math.abs(deadZone(0.575) - 0.5) < 1e-12);
   assert.equal(deadZone(1.2), 1); // some controllers overshoot
+});
+
+test('a camera path passes through every keyframe and runs smoothly between them', () => {
+  const view = (x: number, y = 1): ViewState => ({ position: [x, y, 5], target: [x, 0, 0] });
+  const path = [view(0), view(2), view(4, 3), view(6)];
+  assert.deepEqual(cameraPathView(path, 0), path[0]);
+  assert.deepEqual(cameraPathView(path, 1), path[3]);
+  // Three legs: each keyframe at a third of the way.
+  const close = (a: number[], b: number[]) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${a} is not ${b}`));
+  close(cameraPathView(path, 1 / 3).position, path[1].position);
+  close(cameraPathView(path, 2 / 3).position, path[2].position);
+  // Between keyframes the camera is between them, without jumps.
+  const mid = cameraPathView(path, 0.5).position;
+  assert.ok(mid[0] > 2 && mid[0] < 4);
+  assert.deepEqual(cameraPathView([view(1)], 0.7), view(1));
+  assert.deepEqual(cameraPathView(path, -1), path[0]);
+  assert.deepEqual(cameraPathView(path, 2), path[3]);
 });

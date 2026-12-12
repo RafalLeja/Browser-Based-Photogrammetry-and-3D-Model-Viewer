@@ -318,6 +318,8 @@ export interface ViewerEvents {
   'view-change': ViewState;
   /** The camera moved, on every frame it moves (drags, flights, damping): for linking two views. */
   'camera-move': ViewState;
+  /** A camera path playing: how far along it is (0 to 1); `playing` is false once it ends or stops. */
+  'path-progress': { t: number; playing: boolean };
 }
 
 export type Unsubscribe = () => void;
@@ -345,6 +347,19 @@ export interface Viewer {
   getView(): ViewState;
   /** Move the camera; animated unless `animate` is false or the user prefers reduced motion. */
   setView(view: ViewState, options?: { animate?: boolean }): void;
+  /**
+   * Flies the camera along a path through keyframes (at least two), passing each in turn.
+   * `duration` in milliseconds (default 3 s a leg); `at` starts part-way (0 to 1). Any pointer,
+   * key or controller input stops it.
+   */
+  playCameraPath(path: ViewState[], options?: { duration?: number; loop?: boolean; at?: number }): void;
+  /** Stops a playing camera path where it is. */
+  stopCameraPath(): void;
+  /**
+   * Plays a camera path once and records the 3D view as a video (WebM, or MP4 where only that
+   * records). Labels and pins drawn over the view are not in it.
+   */
+  recordCameraPath(path: ViewState[], options?: { duration?: number; fps?: number }): Promise<Blob>;
   /** Choose what a click on the model does. Escape returns to 'orbit'. */
   setTool(tool: Tool): void;
   readonly projection: Projection;

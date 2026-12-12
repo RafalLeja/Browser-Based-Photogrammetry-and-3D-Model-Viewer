@@ -1,5 +1,6 @@
 // End-to-end tests of the museum features: inspection, raking light, the object record, condition
 // notes and reports, compare, kiosk, dashboard, the command palette and the photo check.
+import { stat } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const CURATOR = { login: 'e2e-curator', password: 'e2e-password-123' };
@@ -210,6 +211,40 @@ test('view presets, orthographic, flying and the compass, with the camera kept i
   await page.reload();
   await waitForModel(page);
   await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible(); // the camera from the address
+});
+
+test('a camera path keeps views, plays through them, scrubs, and saves as a video', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: /^Front/ }).click();
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep this view' }).click();
+  await page.getByRole('button', { name: /^Right/ }).click();
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep this view' }).click();
+  await expect(page.getByRole('button', { name: 'Remove view 2' })).toBeVisible();
+
+  await page.getByLabel('Along the path').fill('0.5');
+  await expect(page.getByRole('img', { name: /^Facing NW, / })).toBeVisible(); // half-way round
+  await page.getByLabel('Along the path').fill('0');
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeVisible();
+  await page.getByLabel('Length').fill('2');
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible({ timeout: 5_000 }); // played to the end
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible();
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save as video' }).click();
+  const video = await download;
+  expect(video.suggestedFilename()).toMatch(/^damaged-helmet\.(webm|mp4)$/);
+  expect((await stat(await video.path())).size).toBeGreaterThan(1000);
+
+  await page.reload(); // kept in this browser
+  await waitForModel(page);
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove view 2' })).toBeVisible();
 });
 
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {

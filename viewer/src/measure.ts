@@ -28,6 +28,28 @@ export function isViewState(value: unknown): value is ViewState {
   return distance(view.position, view.target) > 0; // The camera must stand somewhere else than its target.
 }
 
+/**
+ * The camera at `t` (0 to 1) along a path through keyframes: a Catmull-Rom curve through each
+ * keyframe in turn, so the camera passes every one and turns smoothly between them. Each leg
+ * takes the same time.
+ */
+export function cameraPathView(path: ViewState[], t: number): ViewState {
+  if (path.length === 1) return path[0];
+  const legs = path.length - 1;
+  const at = Math.min(Math.max(t, 0), 1) * legs;
+  const leg = Math.min(Math.floor(at), legs - 1);
+  const u = at - leg;
+  const key = (i: number) => path[Math.min(Math.max(i, 0), legs)];
+  const curve = (pick: (view: ViewState) => Vec3): Vec3 => {
+    const [p0, p1, p2, p3] = [key(leg - 1), key(leg), key(leg + 1), key(leg + 2)].map(pick);
+    return [0, 1, 2].map((i) => {
+      const [a, b, c, d] = [p0[i], p1[i], p2[i], p3[i]];
+      return 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u);
+    }) as Vec3;
+  };
+  return { position: curve((view) => view.position), target: curve((view) => view.target) };
+}
+
 const AXIS_INDEX: Record<SectionAxis, number> = { x: 0, y: 1, z: 2 };
 
 /**

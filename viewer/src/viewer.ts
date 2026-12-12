@@ -15,7 +15,7 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { boxPlanes, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { boxPlanes, cameraPathView, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
 import { centroid, pathLength, sliceTriangle } from './geometry';
 import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
@@ -197,6 +197,7 @@ class ViewerImpl implements Viewer {
   private readonly keysUp = new Set<string>(); // let go before a frame read them; dropped after the next steer
   private gamepadSeen = false;
   private steering = false;
+  private pathPlayback: { path: ViewState[]; duration: number; loop: boolean; start: number } | null = null;
   /** Render-on-demand: set whenever the picture may have changed. */
   private needsRender = true;
   private lastOcclusion = 0;
@@ -280,6 +281,7 @@ class ViewerImpl implements Viewer {
     this.controls.addEventListener('start', () => {
       this.userMovedCamera = true;
       this.flight = null; // The user takes over from a running flight.
+      this.stopCameraPath();
     });
     this.controls.addEventListener('change', () => {
       this.needsRender = true;
@@ -654,6 +656,56 @@ class ViewerImpl implements Viewer {
     this.userMovedCamera = true;
     this.occlusionStale = true;
     return true;
+  }
+
+  playCameraPath(path: ViewState[], options?: { duration?: number; loop?: boolean; at?: number }): void {
+    if (path.length < 2 || !path.every(isViewState)) return;
+    const duration = Math.max(500, options?.duration ?? (path.length - 1) * 3000);
+    const at = Math.min(Math.max(options?.at ?? 0, 0), 1);
+    this.flight = null;
+    this.userMovedCamera = true;
+    this.pathPlayback = { path: structuredClone(path), duration, loop: Boolean(options?.loop), start: performance.now() - at * duration };
+    this.needsRender = true;
+  }
+
+  stopCameraPath(): void {
+    const playback = this.pathPlayback;
+    if (!playback) return;
+    this.pathPlayback = null;
+    this.emitter.emit('path-progress', { t: ((performance.now() - playback.start) / playback.duration) % 1, playing: false });
+    this.emitter.emit('view-change', this.getView());
+  }
+
+  async recordCameraPath(path: ViewState[], options?: { duration?: number; fps?: number }): Promise<Blob> {
+    const canvas = this.renderer.domElement;
+    const type = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
+    if (!type || !canvas.captureStream) throw new Error('[viewer] This browser cannot record video');
+    if (path.length < 2 || !path.every(isViewState)) throw new Error('[viewer] A camera path needs at least two views');
+    const stream = canvas.captureStream(options?.fps ?? 30);
+    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8_000_000 });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    const stopped = new Promise<void>((resolve) => {
+      recorder.onstop = () => resolve();
+    });
+    recorder.start(250);
+    try {
+      await new Promise<void>((resolve) => {
+        const off = this.on('path-progress', ({ playing }) => {
+          if (playing) return;
+          off();
+          resolve();
+        });
+        this.playCameraPath(path, { duration: options?.duration });
+      });
+    } finally {
+      recorder.stop();
+      await stopped;
+      stream.getTracks().forEach((track) => track.stop());
+    }
+    return new Blob(chunks, { type: type.split(';')[0] });
   }
 
   getView(): ViewState {
@@ -1107,11 +1159,25 @@ class ViewerImpl implements Viewer {
       }
       this.needsRender = true;
     }
+    if (this.pathPlayback) {
+      const { path, duration, loop, start } = this.pathPlayback;
+      const elapsed = (now - start) / duration;
+      const done = elapsed >= 1 && !loop;
+      const t = done ? 1 : elapsed % 1;
+      this.applyView(cameraPathView(path, t));
+      this.emitter.emit('path-progress', { t, playing: !done });
+      if (done) {
+        this.pathPlayback = null;
+        this.emitter.emit('view-change', this.getView());
+      }
+      this.needsRender = true;
+    }
     const delta = this.timer.getDelta();
     if (this.navigationMode === 'fly' && !this.flight) this.keepTargetClose();
     const steered = !this.viewLocked && this.steer(delta);
     for (const code of this.keysUp) this.keysDown.delete(code);
     this.keysUp.clear();
+    if (steered) this.stopCameraPath();
     if (steered) this.needsRender = true;
     else if (this.steering) this.emitter.emit('view-change', this.getView()); // keys or sticks let go
     this.steering = steered;

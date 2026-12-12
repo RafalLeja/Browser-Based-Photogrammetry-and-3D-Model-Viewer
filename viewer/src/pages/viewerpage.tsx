@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import { MEASURE_KINDS, azimuth, compassPoint, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
+import { MEASURE_KINDS, azimuth, compassPoint, isViewState, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
 import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
@@ -23,6 +23,8 @@ import {
   OverviewPanel,
   RENDER_MODES,
   ViewPanel,
+  CameraPathSection,
+  type CameraPath,
   WHOLE_BOX,
   DEFAULT_CAMERA,
   type CameraSettings,
@@ -104,6 +106,18 @@ const SHORTCUTS: [string, string][] = [
 
 const UNIT_KEY = 'vitrine.lengthUnit';
 
+/** The camera path kept for this object in this browser, or an empty one. */
+function storedPath(key: string): CameraPath {
+  const empty: CameraPath = { views: [], seconds: 10, loop: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<CameraPath> | null;
+    if (!saved || !Array.isArray(saved.views)) return empty;
+    return { views: saved.views.filter(isViewState), seconds: Math.min(60, Math.max(2, Number(saved.seconds) || empty.seconds)), loop: Boolean(saved.loop) };
+  } catch {
+    return empty;
+  }
+}
+
 /** The length unit a visitor chose last time, kept in this browser. */
 function storedUnit(): LengthUnit {
   try {
@@ -152,6 +166,8 @@ export function ViewerPage() {
   const [clipBox, setClipBox] = useState<Required<ClipBoxOptions>>(WHOLE_BOX);
   const [camera, setCamera] = useState<CameraSettings>(DEFAULT_CAMERA);
   const [gamepad, setGamepad] = useState(false);
+  const pathKey = `vitrine.cameraPath.${objectId}`;
+  const [cameraPath, setCameraPath] = useState<CameraPath>(() => storedPath(pathKey));
   const [dialog, setDialog] = useState<'share' | 'cite' | 'edit' | 'shortcuts' | null>(null);
   const [shareLink, setShareLink] = useState<{ url: string; embed: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'object' } | { kind: 'note'; id: number } | null>(null);
@@ -229,14 +245,31 @@ export function ViewerPage() {
     };
   }, []);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(pathKey, JSON.stringify(cameraPath));
+    } catch {
+      // Not kept in this browser; it still works until the page closes.
+    }
+  }, [pathKey, cameraPath]);
+
   // The address bar keeps the camera (?camera=…), so a copied link opens the same view.
   useEffect(() => {
     if (!viewer) return;
-    return viewer.on('view-change', (view) => {
-      const url = new URL(window.location.href);
-      url.searchParams.set('camera', [...view.position, ...view.target].map((v) => Number(v.toPrecision(5))).join(','));
-      window.history.replaceState(window.history.state, '', url); // not navigate(): no re-render per camera move
+    let timer = 0;
+    const off = viewer.on('view-change', (view) => {
+      // Debounced: browsers stop honouring replaceState called many times a second.
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const url = new URL(window.location.href);
+        url.searchParams.set('camera', [...view.position, ...view.target].map((v) => Number(v.toPrecision(5))).join(','));
+        window.history.replaceState(window.history.state, '', url); // not navigate(): no re-render per camera move
+      }, 300);
     });
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
   }, [viewer]);
   const openingCamera = useRef(params.get('camera'));
   useEffect(() => {
@@ -858,7 +891,23 @@ export function ViewerPage() {
               onChange={setCamera}
               onPreset={(direction) => viewer?.viewFrom(direction)}
               onWhole={resetView}
-            />
+            >
+              <CameraPathSection
+                viewer={viewer}
+                path={cameraPath}
+                disabled={!info || Boolean(photoreal)}
+                onChange={setCameraPath}
+                onRecord={async () => {
+                  if (!viewer) return;
+                  try {
+                    const video = await viewer.recordCameraPath(cameraPath.views, { duration: cameraPath.seconds * 1000 });
+                    save(video, video.type === 'video/mp4' ? 'mp4' : 'webm');
+                  } catch (err) {
+                    toast(err instanceof Error ? err.message.replace('[viewer] ', '') : 'The video could not be recorded.', 'alert');
+                  }
+                }}
+              />
+            </ViewPanel>
           ) : tab === 'light' ? (
             <LightPanel
               light={light}

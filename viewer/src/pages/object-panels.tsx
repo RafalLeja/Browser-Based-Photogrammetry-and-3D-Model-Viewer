@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
-import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3 } from '../index';
+import { LENGTH_UNITS, MEASURE_KINDS, cameraPathView, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
+import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -545,6 +545,7 @@ export function ViewPanel(props: {
   onChange: (next: CameraSettings) => void;
   onPreset: (direction: Vec3) => void;
   onWhole: () => void;
+  children?: ReactNode;
 }) {
   const { settings, disabled } = props;
   const set = (patch: Partial<CameraSettings>) => props.onChange({ ...settings, ...patch });
@@ -628,7 +629,135 @@ export function ViewPanel(props: {
             : 'A game controller works too: press any of its buttons.'}
         </p>
       </Section>
+      {props.children}
     </>
+  );
+}
+
+export interface CameraPath {
+  views: ViewState[];
+  /** Seconds for the whole path. */
+  seconds: number;
+  loop: boolean;
+}
+
+/**
+ * A camera path: views kept one by one, played as a smooth flight through them, scrubbed with a
+ * slider, or saved as a video.
+ */
+export function CameraPathSection(props: {
+  viewer: Viewer | null;
+  path: CameraPath;
+  disabled: boolean;
+  onChange: (next: CameraPath) => void;
+  onRecord: () => Promise<void>;
+}) {
+  const { viewer, path, disabled } = props;
+  const [playing, setPlaying] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const scrub = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!viewer) return;
+    return viewer.on('path-progress', ({ t, playing: on }) => {
+      if (scrub.current) scrub.current.value = String(t);
+      setPlaying(on);
+    });
+  }, [viewer]);
+  const enough = path.views.length >= 2;
+  const set = (patch: Partial<CameraPath>) => props.onChange({ ...path, ...patch });
+
+  async function record() {
+    setRecording(true);
+    try {
+      await props.onRecord();
+    } finally {
+      setRecording(false);
+    }
+  }
+
+  return (
+    <Section title="Camera path">
+      <p className="muted small">Keep views one by one; the camera then flies through them in order.</p>
+      <div className="row">
+        <button type="button" className="btn btn-sm" onClick={() => viewer && set({ views: [...path.views, viewer.getView()] })} disabled={disabled || !viewer}>
+          <Icon name="plus" /> Keep this view
+        </button>
+        {playing ? (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => viewer?.stopCameraPath()}>
+            <Icon name="pause" /> Stop
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => viewer?.playCameraPath(path.views, { duration: path.seconds * 1000, loop: path.loop, at: Number(scrub.current?.value ?? 0) % 1 })}
+            disabled={disabled || !enough}
+          >
+            <Icon name="play" /> Play
+          </button>
+        )}
+      </div>
+      {path.views.length ? (
+        <ol className="list">
+          {path.views.map((view, index) => (
+            <li key={index} className="list-item">
+              <span className="num">{index + 1}</span>
+              <span>View {index + 1}</span>
+              <div className="row">
+                <button type="button" className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Go to view ${index + 1}`} title="Go to" onClick={() => viewer?.setView(view)}>
+                  <Icon name="search" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 34, height: 34 }}
+                  aria-label={`Remove view ${index + 1}`}
+                  title="Remove"
+                  onClick={() => set({ views: path.views.filter((_, i) => i !== index) })}
+                >
+                  <Icon name="trash" />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {enough ? (
+        <>
+          <div className="field">
+            <label htmlFor="path-time">Along the path</label>
+            <input
+              id="path-time"
+              ref={scrub}
+              className="range"
+              type="range"
+              min={0}
+              max={1}
+              step={0.001}
+              defaultValue={0}
+              onChange={(event) => {
+                viewer?.stopCameraPath();
+                viewer?.setView(cameraPathView(path.views, Number(event.target.value)), { animate: false });
+              }}
+              disabled={disabled}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="path-seconds">
+              Length <output htmlFor="path-seconds">{path.seconds} s</output>
+            </label>
+            <input id="path-seconds" className="range" type="range" min={2} max={60} step={1} value={path.seconds} onChange={(event) => set({ seconds: Number(event.target.value) })} disabled={disabled} />
+          </div>
+          <label className="switch">
+            <input type="checkbox" checked={path.loop} onChange={(event) => set({ loop: event.target.checked })} disabled={disabled} />
+            Loop
+          </label>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={record} disabled={disabled || recording || playing}>
+            <Icon name="camera" /> {recording ? 'Recording…' : 'Save as video'}
+          </button>
+        </>
+      ) : null}
+    </Section>
   );
 }
 
