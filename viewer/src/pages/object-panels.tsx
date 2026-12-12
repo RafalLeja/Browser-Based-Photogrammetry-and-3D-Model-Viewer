@@ -2,11 +2,13 @@
 // the viewer and the API calls.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { Annotation, CollectionObject, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import type { ModelInfo } from '../index';
-import { Icon } from '../components/icon';
+import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
+import { formatLength } from '../index';
+import type { Measurement, ModelInfo, RenderMode, RendererBackend } from '../index';
+import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
+import { DEFAULT_LIGHT, RAKING_LIGHT, type LightState } from '../lib/light';
 import { LICENSES, NOTE_CATEGORIES, RECORD_FIELDS, SEVERITIES, categoryLabel, severityLabel } from '../lib/museum';
 
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
@@ -509,6 +511,244 @@ export function NotesPanel(props: {
           <Icon name="file" /> Condition report
         </button>
       ) : null}
+    </>
+  );
+}
+
+// ---------- Measure ----------
+
+export function MeasurePanel(props: {
+  measurements: Measurement[];
+  active: boolean;
+  trueScale: boolean;
+  onStart: () => void;
+  onUndo: () => void;
+  onClear: () => void;
+}) {
+  const { measurements, trueScale } = props;
+  const latest = measurements.at(-1);
+  return (
+    <>
+      <div className="row row-between">
+        <button type="button" className="btn btn-sm" onClick={props.onStart} aria-pressed={props.active}>
+          <Icon name="ruler" /> {props.active ? 'Measuring…' : 'Start measuring'}
+        </button>
+        <div className="row">
+          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onUndo} disabled={!measurements.length && !props.active}>
+            <Icon name="undo" /> Undo
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onClear} disabled={!measurements.length}>
+            Clear
+          </button>
+        </div>
+      </div>
+      <p className="muted" style={{ fontSize: 14 }}>
+        Click two points on the surface. Each pair adds a distance; Escape stops the ruler.
+      </p>
+      {!trueScale ? (
+        <Notice>
+          This scan has no real size yet, so distances are in model units. Give the real height when you upload photos to measure in millimetres.
+        </Notice>
+      ) : null}
+      <div aria-live="polite" className="visually-hidden">
+        {latest ? `Measured ${formatLength(latest.distance, trueScale)}` : ''}
+      </div>
+      <ol className="list">
+        {measurements.map((m, index) => (
+          <li key={m.id} className="list-item" style={{ alignItems: 'center' }}>
+            <span className="num">{index + 1}</span>
+            <span className="measure-value">{formatLength(m.distance, trueScale)}</span>
+            <span />
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+// ---------- Light ----------
+
+const ENVIRONMENTS: { value: EnvironmentName; label: string }[] = [
+  { value: 'studio', label: 'Studio' },
+  { value: 'outdoor', label: 'Outdoor' },
+  { value: 'room', label: 'Room' },
+  { value: 'none', label: 'Key only' },
+];
+
+function Slider(props: { id: string; label: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onChange: (v: number) => void }) {
+  return (
+    <div className="slider-row">
+      <div className="row row-between">
+        <label htmlFor={props.id}>{props.label}</label>
+        <output htmlFor={props.id}>{props.format(props.value)}</output>
+      </div>
+      <input
+        id={props.id}
+        className="range"
+        type="range"
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        value={props.value}
+        onChange={(event) => props.onChange(Number(event.target.value))}
+      />
+    </div>
+  );
+}
+
+export function LightPanel(props: {
+  light: LightState;
+  autoRotate: boolean;
+  sweeping: boolean;
+  onChange: (light: LightState) => void;
+  onAutoRotate: (on: boolean) => void;
+  onSweep: () => void;
+}) {
+  const { light } = props;
+  const set = (patch: Partial<LightState>) => props.onChange({ ...light, ...patch });
+  const raking = light.environment === 'none' && light.elevation <= 15;
+  return (
+    <>
+      <div className="presets" role="group" aria-label="Lighting presets">
+        <button type="button" className="preset" aria-pressed={!raking && light.environment === 'studio'} onClick={() => props.onChange({ ...DEFAULT_LIGHT, azimuth: light.azimuth })}>
+          <Icon name="sun" />
+          <strong>Studio</strong>
+          <span>Soft, even light</span>
+        </button>
+        <button type="button" className="preset" aria-pressed={raking} onClick={() => props.onChange({ ...light, ...RAKING_LIGHT })}>
+          <Icon name="raking" />
+          <strong>Raking light</strong>
+          <span>Low and from one side: reveals relief, tool marks and cracks</span>
+        </button>
+      </div>
+      {raking ? (
+        <button type="button" className="btn btn-sm btn-ghost" style={{ justifySelf: 'start' }} onClick={props.onSweep} aria-pressed={props.sweeping}>
+          <Icon name={props.sweeping ? 'pause' : 'refresh'} /> {props.sweeping ? 'Stop sweep' : 'Sweep the light around'}
+        </button>
+      ) : null}
+      <div className="group">
+        <h3 className="group-title">Environment</h3>
+        <div className="segmented" role="group" aria-label="Environment">
+          {ENVIRONMENTS.map((env) => (
+            <button key={env.value} type="button" aria-pressed={light.environment === env.value} onClick={() => set({ environment: env.value })}>
+              {env.label}
+            </button>
+          ))}
+        </div>
+        {light.environment === 'studio' ? (
+          <label className="switch">
+            <input type="checkbox" checked={light.background} onChange={(event) => set({ background: event.target.checked })} />
+            Show studio backdrop
+          </label>
+        ) : null}
+      </div>
+      <div className="group">
+        <h3 className="group-title">Exposure and light</h3>
+        <Slider id="exposure" label="Exposure" value={light.exposure} min={0.2} max={2.5} step={0.05} format={(v) => v.toFixed(2)} onChange={(exposure) => set({ exposure })} />
+        <Slider id="intensity" label="Key light" value={light.intensity} min={0} max={5} step={0.1} format={(v) => v.toFixed(1)} onChange={(intensity) => set({ intensity })} />
+        <Slider id="azimuth" label="Key light direction" value={light.azimuth} min={0} max={359} step={1} format={(v) => `${v}°`} onChange={(azimuth) => set({ azimuth })} />
+        <Slider id="elevation" label="Key light height" value={light.elevation} min={2} max={88} step={1} format={(v) => `${v}°`} onChange={(elevation) => set({ elevation })} />
+        <Slider id="shadow" label="Ground shadow" value={light.shadow} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(shadow) => set({ shadow })} />
+      </div>
+      <div className="group">
+        <label className="switch">
+          <input type="checkbox" checked={props.autoRotate} onChange={(event) => props.onAutoRotate(event.target.checked)} />
+          Turn slowly
+        </label>
+        <button type="button" className="btn btn-sm btn-ghost" style={{ justifySelf: 'start' }} onClick={() => props.onChange(DEFAULT_LIGHT)}>
+          <Icon name="reset" /> Reset lighting
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ---------- Inspect ----------
+
+export const RENDER_MODES: { mode: RenderMode; label: string; icon: IconName; hint: string }[] = [
+  { mode: 'standard', label: 'Colour', icon: 'image', hint: 'The photographed colours and materials' },
+  { mode: 'clay', label: 'Clay', icon: 'sphere', hint: 'Matte grey: the shape alone, without colour' },
+  { mode: 'wireframe', label: 'Wireframe', icon: 'grid', hint: 'The triangles of the mesh' },
+  { mode: 'normals', label: 'Normals', icon: 'compass', hint: 'Coloured by the direction each surface faces' },
+];
+
+export function InspectPanel(props: {
+  object: CollectionObject;
+  info: ModelInfo | null;
+  backend: RendererBackend | null;
+  renderMode: RenderMode;
+  dimensions: boolean;
+  trueScale: boolean;
+  onRenderMode: (mode: RenderMode) => void;
+  onDimensions: (on: boolean) => void;
+}) {
+  const { info } = props;
+  const stats = info?.stats;
+  const points = Boolean(stats && stats.meshes === 0 && stats.points > 0);
+  return (
+    <>
+      <Section title="Surface">
+        <div className="mode-grid" role="group" aria-label="Render mode">
+          {RENDER_MODES.map((item, index) => (
+            <button
+              key={item.mode}
+              type="button"
+              className="mode"
+              aria-pressed={props.renderMode === item.mode}
+              onClick={() => props.onRenderMode(item.mode)}
+              disabled={!info || points}
+              title={`${item.hint} (${index + 1})`}
+            >
+              <Icon name={item.icon} />
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">{points ? 'A point cloud is always drawn with its own colours.' : RENDER_MODES.find((m) => m.mode === props.renderMode)?.hint}</p>
+        <label className="switch">
+          <input type="checkbox" checked={props.dimensions} onChange={(event) => props.onDimensions(event.target.checked)} disabled={!info} />
+          Show overall dimensions
+        </label>
+      </Section>
+      <Section title="Model">
+        <dl className="facts">
+          <div className="fact">
+            <dt>Triangles</dt>
+            <dd>{formatCount(info?.triangles)}</dd>
+          </div>
+          <div className="fact">
+            <dt>Vertices</dt>
+            <dd>{formatCount(stats?.vertices)}</dd>
+          </div>
+          <div className="fact">
+            <dt>Meshes</dt>
+            <dd>{stats ? stats.meshes + stats.points : '–'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Materials</dt>
+            <dd>{stats?.materials ?? '–'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Textures</dt>
+            <dd>{stats ? (stats.textures ? `${stats.textures} · up to ${stats.maxTextureSize} px` : 'None') : '–'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Colour</dt>
+            <dd>{stats ? (stats.vertexColors ? 'Per vertex' : stats.textures ? 'Textures' : 'Material') : '–'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Bounding box</dt>
+            <dd>{info ? info.size.map((v) => formatLength(v, props.trueScale)).join(' × ') : '–'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Renderer</dt>
+            <dd>{props.backend === 'webgpu' ? 'WebGPU' : props.backend === 'webgl2' ? 'WebGL 2' : '–'}</dd>
+          </div>
+        </dl>
+        <p className="muted small">
+          File: {formatBytes(props.object.file_size)}, {props.object.model_format === 'ply' ? 'PLY' : 'glTF binary'}.
+        </p>
+      </Section>
     </>
   );
 }

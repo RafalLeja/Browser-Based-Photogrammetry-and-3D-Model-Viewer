@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { errorMessage } from '../src/api.ts';
 import { escapeHtml, formatBytes, formatCount, formatDimensions, formatDuration, formatRelative, initials, safeNext } from '../src/lib/format.ts';
+import { DEFAULT_LIGHT, lightAngles, lightDirection, sharedLight } from '../src/lib/light.ts';
 import { stageStates } from '../src/lib/jobs.ts';
 import { coverageLevel, readyToUpload, selectPhotos, type FileLike } from '../src/lib/photos.ts';
 
@@ -93,3 +94,13 @@ test('an embed code cannot be broken or hijacked by a title', () => {
   assert.equal(escapeHtml("Rodin's"), 'Rodin&#39;s');
 });
 
+test('a shared link restores the key light direction it saved', () => {
+  for (const [azimuth, elevation] of [[45, 40], [300, 8], [0, 85], [180, 2]]) {
+    assert.deepEqual(lightAngles(lightDirection(azimuth, elevation)), { azimuth, elevation });
+  }
+  const restored = sharedLight({ position: [0, 0, 3], target: [0, 0, 0], light_direction: lightDirection(270, 10), exposure: 1.4 }, DEFAULT_LIGHT);
+  assert.equal(restored.azimuth, 270);
+  assert.equal(restored.elevation, 10);
+  assert.equal(restored.exposure, 1.4);
+  assert.equal(restored.environment, DEFAULT_LIGHT.environment); // Not in the link: kept.
+});
