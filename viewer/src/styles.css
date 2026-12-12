@@ -2131,3 +2131,10 @@ details summary {
   }
 }
 
+/* The photoreal (Gaussian splat) view covers the mesh viewer, under the stage's controls. */
+.splat-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: inherit;
+}
