@@ -1,6 +1,7 @@
 /**
  * Public API contract of the viewer.
- * Units: positions and distances are in metres (glTF convention: 1 unit = 1 m).
+ * Units: positions and distances are in model units. A glTF model is in metres (1 unit = 1 m);
+ * a photogrammetry scan gets its scale (metres per unit) once its real size is known.
  * No Three.js types appear here on purpose: the frontend must not depend on three.
  */
 
@@ -12,6 +13,21 @@ export type ToneMappingName = 'neutral' | 'aces' | 'agx' | 'none';
 
 export type EnvironmentPreset = 'room' | 'studio' | 'outdoor' | 'none';
 
+/**
+ * 'distance': two clicks give a length. 'angle': three clicks give the angle at the second.
+ * 'height': two clicks give how high one is above the other, and how far apart on the level.
+ */
+export type MeasureTool = 'distance' | 'angle' | 'height';
+
+/** How lengths are written: 'auto' picks millimetres, centimetres or metres by size. */
+export type LengthUnit = 'auto' | 'm' | 'cm' | 'mm';
+
+export interface Units {
+  /** Metres per model unit: 1 for a model in metres, null while a scan's real size is unknown. */
+  scale: number | null;
+  unit: LengthUnit;
+}
+
 export interface ViewerOptions {
   /** Force the WebGL 2 backend even when WebGPU is available (to test the fallback). */
   forceWebGL?: boolean;
@@ -22,7 +38,7 @@ export interface ViewerOptions {
 export interface ModelInfo {
   url: string;
   triangles: number;
-  /** Bounding-box size in model units. True metres once the pipeline outputs real scale (W05). */
+  /** Bounding-box size in model units; times `units.scale` it is metres. */
   size: Vec3;
   /** Bounding-box centre in model units. */
   center: Vec3;
@@ -43,6 +59,11 @@ export interface LoadOptions {
    * so `[0, -1, 0]` flips it. Pins and distances stay in the file's own coordinates.
    */
   up?: Vec3;
+  /**
+   * Metres per model unit, so ruler labels read real lengths. Default 1 (the glTF convention).
+   * Null for a scan whose real size is not known yet: labels then read plain units.
+   */
+  unitScale?: number | null;
   /** Extra HTTP request headers, for example `{ Authorization: 'Bearer <token>' }`. */
   headers?: Record<string, string>;
   /** Send cookies with a cross-origin request. Default false. */
@@ -104,8 +125,35 @@ export interface ViewerEvents {
   loaded: ModelInfo;
   /** `httpStatus` is set when a download failed with an HTTP status, e.g. 404. */
   error: { code: ViewerErrorCode; message: string; httpStatus?: number; cause?: unknown };
-  measure: { start: Vec3; end: Vec3; distance: number };
+  /**
+   * A finished ruler line: points in the file's own coordinates, lengths in model units.
+   * `surfaceDistance` follows the surface between the points, like a tape measure laid on it;
+   * null on a point cloud, which has no surface to lay it on.
+   */
+  measure: { start: Vec3; end: Vec3; distance: number; surfaceDistance: number | null };
+  /**
+   * A finished angle: points in the file's own coordinates, the corner is the second. Degrees
+   * between the arms to the first and third point; real degrees even before calibration.
+   */
+  angle: { points: [Vec3, Vec3, Vec3]; degrees: number };
+  /**
+   * A finished height: points in the file's own coordinates; `height` (vertical) and `run`
+   * (level) in model units, `slope` in degrees above level. Vertical is the viewer's up, so it
+   * is only as true as the model's `up` (LoadOptions) or the file's own orientation.
+   */
+  height: { start: Vec3; end: Vec3; height: number; run: number; slope: number };
+  /**
+   * Clicks so far of a measurement still waiting for its last one; 0 once none is started (it
+   * finished, was cleared, or the tool changed). For prompts such as "click the corner".
+   */
+  pending: { tool: MeasureTool; points: number };
+  /** A pin was clicked, or activated with the keyboard. */
   'pin-click': { id: string };
+  /**
+   * While pin placing is on, the model was clicked: the surface point and its normal, in the
+   * file's own coordinates. The page decides what to do, usually addPin() with a title.
+   */
+  'pin-place': { position: Vec3; normal: Vec3 };
 }
 
 export type Unsubscribe = () => void;
@@ -127,12 +175,34 @@ export interface Viewer {
   setLighting(update: LightingUpdate): void;
   /** Change image-based lighting / background. Resolves when the new environment is active. */
   setEnvironment(options: EnvironmentOptions): Promise<void>;
-  /** Turn the two-click ruler on/off. STUB until W04. */
-  enableMeasure(on: boolean): void;
-  /** Show a pin. STUB until W05 (stores the pin, draws nothing yet). */
+  /**
+   * Turn measuring on/off. While on, clicks on the model set points. The 'distance' tool (the
+   * default) finishes a line every second click, with its straight length, and its length over
+   * the surface where that is longer. The 'angle' tool finishes every third click, with the
+   * angle at the second point. The 'height' tool finishes every second click, with the height
+   * between the points and their level distance. Turning it off, or changing the tool, drops a started
+   * measurement and keeps the finished ones.
+   */
+  enableMeasure(on: boolean, tool?: MeasureTool): void;
+  /** Remove every measurement, and one that was started. load() does this too. */
+  clearMeasurements(): void;
+  /** How ruler labels write lengths. Partial update: `{ unit: 'cm' }` keeps the scale. */
+  setUnits(units: Partial<Units>): void;
+  readonly units: Units;
+  /** While on, a click on the model (not a drag) emits 'pin-place'. */
+  enablePinPlacing(on: boolean): void;
+  /**
+   * Replace all pins. They are drawn as numbered buttons in list order, follow the model as the
+   * camera moves, and dim while the model hides them.
+   */
+  setPins(pins: Pin[]): void;
+  /** Add a pin, or replace the one with the same id. */
   addPin(pin: Pin): void;
-  /** Remove a pin. STUB until W05. */
   removePin(id: string): void;
+  /** Highlight one pin, or none. */
+  setActivePin(id: string | null): void;
+  /** Fly the camera to a pin, facing its surface, and highlight it. */
+  focusPin(id: string): void;
   /** Subscribe to an event. Returns a function that unsubscribes. */
   on<K extends keyof ViewerEvents>(type: K, handler: (event: ViewerEvents[K]) => void): Unsubscribe;
   /** Stop rendering, free GPU memory, remove listeners and the canvas. */

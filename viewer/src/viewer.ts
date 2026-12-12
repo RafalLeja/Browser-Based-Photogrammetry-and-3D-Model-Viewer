@@ -6,21 +6,28 @@ import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
+import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLength } from './measure';
 import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
+import { Overlay, type MeasureView, type ScreenPoint } from './overlay';
+import { PinLayer, pinViewpoint, type PinView } from './pins';
 import { ContactShadow } from './shadow';
+import { surfacePath } from './surface';
 import type {
   EnvironmentOptions,
   EnvironmentPreset,
   LightingUpdate,
   LoadOptions,
   ModelInfo,
+  MeasureTool,
   Pin,
   RendererBackend,
   ToneMappingName,
+  Units,
   Unsubscribe,
   Vec3,
   Viewer,
@@ -32,8 +39,25 @@ import type {
 /** Distance used to place the key light until a model has been framed. */
 const DEFAULT_LIGHT_DISTANCE = 5;
 
+/** Rays laid over the surface between a line's two points; more follow tighter curves. */
+const SURFACE_SAMPLES = 64;
+
+/** A surface path longer than the straight line by this share is shown beside it. */
+const SURFACE_SHOWN_ABOVE = 0.01;
+
+/** A press and release closer than this many CSS pixels is a click, not a drag. */
+const CLICK_SLOP = 5;
+
+/** How long the camera takes to fly to a pin. */
+const FLIGHT_MS = 600;
+
+/** How often pins check whether the model hides them. */
+const OCCLUSION_INTERVAL_MS = 100;
+
 /** From the model's centre towards the camera: front-right and a little above. */
 const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(1, 0.6, 1).normalize();
+
+type BvhGeometry = THREE.BufferGeometry & { boundsTree?: MeshBVH };
 
 const TONE_MAPPING: Record<ToneMappingName, THREE.ToneMapping> = {
   neutral: THREE.NeutralToneMapping,
@@ -100,6 +124,31 @@ class ViewerImpl implements Viewer {
   private equirect: THREE.Texture | null = null;
   private showBackground = false;
   private measureEnabled = false;
+  private measureTool: MeasureTool = 'distance';
+  // firstHitOnly: a BVH raycast can stop at the nearest hit, which is all a pick needs.
+  private readonly raycaster = Object.assign(new THREE.Raycaster(), { firstHitOnly: true });
+  private readonly pointer = new THREE.Vector2();
+  private readonly overlay: Overlay;
+  private readonly pinLayer: PinLayer;
+  /** Removes the canvas listeners in dispose(). */
+  private readonly listeners = new AbortController();
+  /** Finished ruler lines in world space: the model never moves, so the points stay valid. */
+  private measures: {
+    path: THREE.Vector3[];
+    corner?: THREE.Vector3;
+    label: (units: Units) => string;
+    surface?: { path: THREE.Vector3[]; label: (units: Units) => string };
+  }[] = [];
+  /** Points of a measurement still waiting for its last click, with their surface normals. */
+  private pending: { point: THREE.Vector3; normal: THREE.Vector3 | null }[] = [];
+  private currentUnits: Units = { scale: 1, unit: 'auto' };
+  private placingPins = false;
+  private activePin: string | null = null;
+  /** Pins the model hides from the camera, rechecked every OCCLUSION_INTERVAL_MS. */
+  private occluded = new Set<string>();
+  private lastOcclusion = 0;
+  /** A camera move to a pin in progress, in world space. */
+  private flight: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; start: number } | null = null;
   private disposed = false;
   /** Belongs to the newest load(). Aborting it cancels that download. */
   private loadManager: THREE.LoadingManager | null = null;
@@ -135,6 +184,9 @@ class ViewerImpl implements Viewer {
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     container.appendChild(canvas);
+    this.overlay = new Overlay(container); // After the canvas, so it lies on top.
+    // After the overlay, so the pins lie on top of measure lines too.
+    this.pinLayer = new PinLayer(container, (id) => this.emitter.emit('pin-click', { id }));
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     this.camera.position.set(3, 2, 3); // Replaced by auto-framing on the first load().
@@ -158,7 +210,23 @@ class ViewerImpl implements Viewer {
     // 'start' fires on the first pointer or wheel input of a gesture.
     this.controls.addEventListener('start', () => {
       this.userMovedCamera = true;
+      this.flight = null; // The user takes over from a flight to a pin.
     });
+
+    // The controls turn the camera on a drag, so only a click without dragging sets a point or
+    // places a pin.
+    const signal = this.listeners.signal;
+    let down: { x: number; y: number } | null = null;
+    canvas.addEventListener('pointerdown', (event) => {
+      down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    }, { signal });
+    canvas.addEventListener('pointerup', (event) => {
+      const click = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < CLICK_SLOP;
+      // With both on, the measure tool takes the click.
+      if (click && this.measureEnabled) this.addMeasurePoint(event);
+      else if (click && this.placingPins) this.placePin(event);
+      down = null;
+    }, { signal });
 
     // Created after init() and reused, because it holds its own GPU resources.
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -192,8 +260,11 @@ class ViewerImpl implements Viewer {
     this.timer.connect(document);
     void renderer.setAnimationLoop((time) => {
       this.timer.update(time);
+      this.flyStep();
       this.controls.update(this.timer.getDelta());
       renderer.render(this.scene, this.camera);
+      this.renderMeasures();
+      this.renderPins();
     });
   }
 
@@ -261,6 +332,9 @@ class ViewerImpl implements Viewer {
     // ruler needs true scale. The camera moves to the model instead.
     // modelRoot sits at the origin unrotated, so the box measured above is still correct.
     this.modelRoot.add(model);
+    // Lines on the old model mean nothing on the new one, and each model has its own scale.
+    this.clearMeasurements();
+    this.setUnits({ scale: options?.unitScale === undefined ? 1 : options.unitScale });
 
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -346,21 +420,79 @@ class ViewerImpl implements Viewer {
     this.scene.background = this.showBackground && this.equirect ? this.equirect : null;
   }
 
-  enableMeasure(on: boolean): void {
+  enableMeasure(on: boolean, tool: MeasureTool = 'distance'): void {
+    const drop = !on || tool !== this.measureTool;
     this.measureEnabled = on;
-    console.warn('[viewer] enableMeasure not implemented yet (W04)', {
-      enabled: this.measureEnabled,
-    });
+    this.measureTool = tool;
+    if (drop) this.setPending([]);
+  }
+
+  clearMeasurements(): void {
+    this.measures = [];
+    this.setPending([]);
+  }
+
+  get units(): Units {
+    return { ...this.currentUnits };
+  }
+
+  setUnits(units: Partial<Units>): void {
+    const scale = units.scale === undefined ? this.currentUnits.scale : units.scale;
+    this.currentUnits = {
+      scale: scale !== null && scale > 0 && Number.isFinite(scale) ? scale : null,
+      unit: units.unit ?? this.currentUnits.unit,
+    };
+  }
+
+  enablePinPlacing(on: boolean): void {
+    this.placingPins = on;
+  }
+
+  setPins(pins: Pin[]): void {
+    this.pins.clear();
+    for (const pin of pins) this.pins.set(pin.id, pin);
+    if (this.activePin !== null && !this.pins.has(this.activePin)) this.setActivePin(null);
+    this.pinLayer.sync(pins);
+    this.lastOcclusion = 0; // Check the new pins on the next frame.
   }
 
   addPin(pin: Pin): void {
     this.pins.set(pin.id, pin);
-    console.warn('[viewer] addPin stores the pin but does not draw it yet (W05)');
+    this.setPins([...this.pins.values()]);
   }
 
   removePin(id: string): void {
     this.pins.delete(id);
-    console.warn('[viewer] removePin removes the stored pin; pins are not drawn yet (W05)');
+    this.setPins([...this.pins.values()]);
+  }
+
+  setActivePin(id: string | null): void {
+    this.activePin = id;
+    this.pinLayer.setActive(id);
+  }
+
+  focusPin(id: string): void {
+    const pin = this.pins.get(id);
+    const model = this.modelRoot.children[0];
+    if (!pin || !model || !this.modelSphere) return;
+    const point = model.localToWorld(new THREE.Vector3(...pin.position));
+    const normal = new THREE.Vector3(...pin.normal).transformDirection(model.matrixWorld);
+    const view = this.camera.position.clone().sub(this.controls.target);
+    // Close enough to read the detail, never inside the zoom limit.
+    const distance = Math.max(this.modelSphere.radius * 0.6, this.controls.minDistance * 1.2);
+    const position = new THREE.Vector3(...pinViewpoint(toVec3(point), toVec3(normal), toVec3(view), distance));
+    this.userMovedCamera = true; // A resize keeps this view.
+    this.setActivePin(id);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.camera.position.copy(position);
+      this.controls.target.copy(point);
+      return;
+    }
+    this.flight = {
+      from: [this.camera.position.clone(), this.controls.target.clone()],
+      to: [position, point],
+      start: performance.now(),
+    };
   }
 
   on<K extends keyof ViewerEvents>(
@@ -380,9 +512,12 @@ class ViewerImpl implements Viewer {
     this.envRequest++;
 
     void this.renderer.setAnimationLoop(null);
+    this.listeners.abort();
+    this.pinLayer.dispose();
     this.timer.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.overlay.dispose();
 
     disposeModel(this.modelRoot);
     this.modelRoot.clear();
@@ -468,6 +603,199 @@ class ViewerImpl implements Viewer {
     this.equirect?.dispose();
     this.envTarget = target;
     this.equirect = equirect;
+  }
+
+  /**
+   * The surface point under the pointer, in world space, or null beside the model. `normal` is
+   * surface normal there (smoothed over the vertices, which scan noise tilts less than one face)
+   * turned towards the camera, or null on a point cloud.
+   */
+  private pick(event: PointerEvent): { point: THREE.Vector3; normal: THREE.Vector3 | null } | null {
+    this.ensureBvh();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    // Point clouds are drawn 1 px wide, so a click counts within 0.5% of the model's size.
+    this.raycaster.params.Points.threshold = (this.modelSphere?.radius ?? 1) * 0.005;
+    const hit = this.raycaster.intersectObject(this.modelRoot, true)[0];
+    if (!hit) return null;
+    const local = hit.normal ?? hit.face?.normal;
+    const normal = local ? local.clone().transformDirection(hit.object.matrixWorld) : null;
+    // A double-sided scan can be hit on its inner face; the tape lies on the side we look at.
+    if (normal && normal.dot(this.raycaster.ray.direction) > 0) normal.negate();
+    return { point: hit.point, normal };
+  }
+
+  private addMeasurePoint(event: PointerEvent): void {
+    const hit = this.pick(event);
+    const model = this.modelRoot.children[0];
+    if (!hit || !model) return; // A click beside the model sets nothing.
+    const clicks = [...this.pending, hit];
+    const finished = clicks.length === (this.measureTool === 'angle' ? 3 : 2);
+    this.setPending(finished ? [] : clicks);
+    if (!finished) return;
+    // Points are taken in the file's own coordinates, so lengths are in model units.
+    const local = (p: THREE.Vector3) => toVec3(model.worldToLocal(p.clone()));
+    if (this.measureTool === 'angle') {
+      const [a, b, c] = clicks.map((h) => h.point);
+      const points: [Vec3, Vec3, Vec3] = [local(a), local(b), local(c)];
+      const degrees = angleAt(...points);
+      this.measures.push({ path: [a, b, c], corner: b, label: () => formatAngle(degrees) });
+      this.emitter.emit('angle', { points, degrees });
+      return;
+    }
+    const [first, second] = clicks;
+    const start = local(first.point);
+    const end = local(second.point);
+    if (this.measureTool === 'height') {
+      // Vertical is world +Y, where load() turned the model's up. The viewer never scales a
+      // model, so world lengths are model units.
+      const { height, run, slope } = heightAndRun(toVec3(first.point), toVec3(second.point), [0, 1, 0]);
+      const [low, high] = first.point.y <= second.point.y ? [first.point, second.point] : [second.point, first.point];
+      const corner = new THREE.Vector3(low.x, high.y, low.z); // Above the low point, level with the high one.
+      this.measures.push({
+        path: [low, corner, high],
+        corner,
+        label: ({ scale, unit }) =>
+          `${formatModelLength(height, scale, unit)} high · ${formatModelLength(run, scale, unit)} level · ${formatAngle(slope)}`,
+      });
+      this.emitter.emit('height', { start, end, height, run, slope });
+      return;
+    }
+    const length = distance(start, end);
+    // The tape lies on the side both ends face. Ends facing apart (two sides of a thin part)
+    // have no such side, so it lies on the side the camera sees.
+    let up: THREE.Vector3 | null = null;
+    if (first.normal && second.normal) {
+      up = first.normal.clone().add(second.normal);
+      if (up.lengthSq() < 0.25) up = this.camera.position.clone().sub(first.point.clone().lerp(second.point, 0.5));
+    }
+    const path = up && surfacePath(this.modelRoot, first.point, second.point, up, SURFACE_SAMPLES);
+    const surface = path ? pathLength(path.map(local)) : null;
+    // The straight line is always drawn; the path over the surface only where it is longer.
+    const shown = path && surface !== null && surface > length * (1 + SURFACE_SHOWN_ABOVE);
+    this.measures.push({
+      path: [first.point, second.point],
+      label: ({ scale, unit }) => `${formatModelLength(length, scale, unit)}${shown ? ' straight' : ''}`,
+      surface: shown ? { path, label: ({ scale, unit }) => `${formatModelLength(surface, scale, unit)} along surface` } : undefined,
+    });
+    this.emitter.emit('measure', { start, end, distance: length, surfaceDistance: surface });
+  }
+
+  private setPending(clicks: { point: THREE.Vector3; normal: THREE.Vector3 | null }[]): void {
+    this.pending = clicks;
+    this.emitter.emit('pending', { tool: this.measureTool, points: clicks.length });
+  }
+
+  private renderMeasures(): void {
+    const views: MeasureView[] = this.measures.map((m) => ({
+      path: m.path.map((p) => this.project(p)),
+      corner: m.corner && this.project(m.corner),
+      label: m.label(this.currentUnits),
+      surface: m.surface && { path: m.surface.path.map((p) => this.project(p)), label: m.surface.label(this.currentUnits) },
+    }));
+    if (this.pending.length > 0) {
+      views.push({ path: this.pending.map((h) => this.project(h.point)), label: '', pending: true });
+    }
+    this.overlay.render(views);
+  }
+
+  /** A world point in CSS pixels from the canvas's top-left corner. */
+  private project(world: THREE.Vector3): ScreenPoint {
+    const ndc = world.clone().project(this.camera);
+    const canvas = this.renderer.domElement;
+    return {
+      x: ((ndc.x + 1) / 2) * canvas.clientWidth,
+      y: ((1 - ndc.y) / 2) * canvas.clientHeight,
+      visible: ndc.z > -1 && ndc.z < 1,
+    };
+  }
+
+  private placePin(event: PointerEvent): void {
+    const hit = this.pick(event);
+    const model = this.modelRoot.children[0];
+    if (!hit || !model) return; // A click beside the model places nothing.
+    // A point cloud has no surface normal, so its pins face the camera.
+    const normal = hit.normal ?? this.raycaster.ray.direction.clone().negate();
+    // In the file's own coordinates, so a pin saved today still fits the model after any up.
+    const inverse = model.matrixWorld.clone().invert();
+    this.emitter.emit('pin-place', {
+      position: toVec3(model.worldToLocal(hit.point.clone())),
+      normal: toVec3(normal.transformDirection(inverse)),
+    });
+  }
+
+  /**
+   * Builds a bounding-volume tree per mesh, once per model, so a raycast tests a few hundred
+   * triangles instead of all of them (a scan has millions). The tree reorders the index buffer,
+   * which draws the same triangles.
+   */
+  // shortcut: the tree is built on the main thread (1.7 s once for the 3.2M-triangle eagle); move it to three-mesh-bvh's GenerateMeshBVHWorker if that pause matters.
+  private ensureBvh(): void {
+    this.modelRoot.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const geometry = object.geometry as BvhGeometry;
+      if (geometry.boundsTree) return;
+      geometry.boundsTree = new MeshBVH(geometry);
+      object.raycast = acceleratedRaycast;
+    });
+  }
+
+  private flyStep(): void {
+    if (!this.flight) return;
+    const t = Math.min(1, (performance.now() - this.flight.start) / FLIGHT_MS);
+    const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // Ease in and out.
+    this.camera.position.lerpVectors(this.flight.from[0], this.flight.to[0], eased);
+    this.controls.target.lerpVectors(this.flight.from[1], this.flight.to[1], eased);
+    if (t === 1) this.flight = null;
+  }
+
+  private renderPins(): void {
+    const model = this.modelRoot.children[0];
+    if (!model || this.pins.size === 0) return;
+    const now = performance.now();
+    const checkOcclusion = now - this.lastOcclusion >= OCCLUSION_INTERVAL_MS;
+    // Points are 1 px wide and hide nothing, so only meshes can hide a pin.
+    const meshes: THREE.Object3D[] = [];
+    if (checkOcclusion) {
+      this.lastOcclusion = now;
+      this.occluded.clear();
+      this.ensureBvh();
+      this.modelRoot.traverse((object) => {
+        if (object instanceof THREE.Mesh) meshes.push(object);
+      });
+    }
+    const canvas = this.renderer.domElement;
+    const views: PinView[] = [];
+    for (const pin of this.pins.values()) {
+      const world = model.localToWorld(new THREE.Vector3(...pin.position));
+      if (checkOcclusion && this.isHidden(world, meshes)) this.occluded.add(pin.id);
+      const ndc = world.clone().project(this.camera);
+      views.push({
+        id: pin.id,
+        x: ((ndc.x + 1) / 2) * canvas.clientWidth,
+        y: ((1 - ndc.y) / 2) * canvas.clientHeight,
+        visible: ndc.z > -1 && ndc.z < 1,
+        occluded: this.occluded.has(pin.id),
+      });
+    }
+    this.pinLayer.render(views);
+  }
+
+  /** True when one of `meshes` lies between the camera and `world`, a point on the model. */
+  private isHidden(world: THREE.Vector3, meshes: THREE.Object3D[]): boolean {
+    const toPin = world.clone().sub(this.camera.position);
+    const length = toPin.length();
+    // The pin's own surface must not count, nor scan noise right around it.
+    const tolerance = (this.modelSphere?.radius ?? 1) * 0.005;
+    this.raycaster.set(this.camera.position, toPin.divideScalar(length));
+    this.raycaster.far = length - tolerance;
+    const hidden = this.raycaster.intersectObjects(meshes, false).length > 0;
+    this.raycaster.far = Infinity;
+    return hidden;
   }
 
   /** Reports a failure to listeners and returns the Error the caller should reject with. */
