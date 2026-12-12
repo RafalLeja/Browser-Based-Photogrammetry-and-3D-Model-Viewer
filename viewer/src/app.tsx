@@ -1,4 +1,4 @@
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { useEffect } from 'react';
 import { AuthProvider, RequireCurator } from './auth';
 import { Shell } from './components/layout';
@@ -22,6 +22,12 @@ function ScrollToTop() {
   return null;
 }
 
+/** A fresh object page per object, so nothing (a draft note, a tour, the tab) carries over to the next. */
+function ObjectRoute() {
+  const { id } = useParams();
+  return <ViewerPage key={id} />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -30,6 +36,9 @@ export default function App() {
           <ScrollToTop />
           <CommandPalette />
           <Routes>
+            <Route element={<Shell footer={false} />}>
+              <Route path="/objects/:id" element={<ObjectRoute />} />
+            </Route>
             <Route element={<Shell />}>
               <Route path="/" element={<Home />} />
               <Route path="/collection" element={<Gallery />} />
@@ -59,7 +68,6 @@ export default function App() {
                   </RequireCurator>
                 }
               />
-              <Route path="/viewer" element={<ViewerPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>
