@@ -35,7 +35,14 @@ export default function App() {
               <Route path="/collection" element={<Gallery />} />
               <Route path="/guide" element={<Guide />} />
               <Route path="/login" element={<Login />} />
-              <Route path="/upload" element={<Upload />} />
+              <Route
+                path="/create"
+                element={
+                  <RequireCurator>
+                    <Upload />
+                  </RequireCurator>
+                }
+              />
               <Route
                 path="/jobs"
                 element={

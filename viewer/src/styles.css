@@ -1398,6 +1398,151 @@ textarea {
   color: var(--text-2);
 }
 
+/* ---------- Create ---------- */
+
+.create-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .create-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 48px 24px;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  text-align: center;
+  transition: border-color var(--base) var(--ease), background var(--base) var(--ease);
+}
+
+.dropzone[data-dragging] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.dropzone-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dropzone-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.dropzone h2 {
+  font-size: 24px;
+}
+
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.thumb {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-alt);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb-file {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text-2);
+  padding: 6px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.thumb button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.thumb:hover button,
+.thumb button:focus-visible {
+  opacity: 1;
+}
+
+.thumb button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.card-panel {
+  display: grid;
+  gap: 20px;
+  padding: 28px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  border: 1px solid var(--hairline);
+}
+
+.quality {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.quality-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.quality-bar span {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hairline);
+}
+
+.quality-bar[data-level='1'] span:nth-child(-n + 1),
+.quality-bar[data-level='2'] span:nth-child(-n + 2),
+.quality-bar[data-level='3'] span:nth-child(-n + 3) {
+  background: var(--quality-color, var(--success));
+}
+
 /* ---------- Jobs ---------- */
 
 .job-head {
