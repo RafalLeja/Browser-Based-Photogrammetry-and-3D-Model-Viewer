@@ -2260,6 +2260,22 @@ details summary {
   font-size: 32px;
 }
 
+/* ---------- Embed ---------- */
+
+.embed {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(110% 80% at 50% 10%, #2a2a2e 0%, #0b0b0d 65%);
+  color: #f5f5f7;
+}
+
+.embed-brand {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 5;
+}
+
 /* ---------- Object record, rights, note categories, inspection ---------- */
 
 :root {

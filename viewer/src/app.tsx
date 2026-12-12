@@ -8,7 +8,7 @@ import { Gallery } from './pages/gallery';
 import { Guide } from './pages/guide';
 import { Home } from './pages/home';
 import { JobPage, JobsPage } from './pages/jobs';
-import { Login, NotFound } from './pages/misc';
+import { Embed, Login, NotFound } from './pages/misc';
 import { Upload } from './pages/upload';
 import { ViewerPage } from './pages/viewerpage';
 import './styles.css';
@@ -36,6 +36,7 @@ export default function App() {
           <ScrollToTop />
           <CommandPalette />
           <Routes>
+            <Route path="/embed/:id" element={<Embed />} />
             <Route element={<Shell footer={false} />}>
               <Route path="/objects/:id" element={<ObjectRoute />} />
             </Route>

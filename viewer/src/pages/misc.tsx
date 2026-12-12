@@ -1,11 +1,16 @@
-// Login and the 404 page.
-import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+// Login, the chrome-less embed view and the 404 page.
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { api } from '../api';
 import { useAuth } from '../auth';
+import type { Viewer } from '../index';
 import { BrandMark } from '../components/layout';
 import { Icon } from '../components/icon';
-import { EmptyState, Notice, useDocumentTitle } from '../components/ui';
+import { ModelStage } from '../components/model-stage';
+import { EmptyState, Notice, useAsync, useDocumentTitle } from '../components/ui';
 import { safeNext } from '../lib/format';
+import { DEFAULT_LIGHT, sharedLight } from '../lib/light';
+import { applyLight, environmentOptions } from './viewerpage';
 
 export function Login() {
   useDocumentTitle('Sign in');
@@ -61,6 +66,60 @@ export function Login() {
           Browse as a visitor <Icon name="chevronRight" />
         </Link>
       </form>
+    </div>
+  );
+}
+
+export function Embed() {
+  const { id } = useParams();
+  const objectId = Number(id);
+  const [params] = useSearchParams();
+  const object = useAsync(() => api.object(objectId), [objectId]);
+  const [viewer, setViewer] = useState<Viewer | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useDocumentTitle(object.data?.title ?? '3D model');
+
+  const viewId = params.get('view');
+  useEffect(() => {
+    if (!viewer || !loaded || !viewId) return;
+    api.view(viewId).then(({ state }) => {
+      viewer.setView({ position: state.position, target: state.target }, { animate: false });
+      applyLight(viewer, sharedLight(state, DEFAULT_LIGHT), DEFAULT_LIGHT);
+    }, () => undefined);
+  }, [viewer, loaded, viewId]);
+
+  const data = object.data;
+  return (
+    <div className="embed">
+      {object.error ? (
+        <div className="stage-loading">This model is not available.</div>
+      ) : data?.model_url ? (
+        <ModelStage
+          url={data.model_url}
+          format={data.model_format}
+          up={data.up}
+          trueScale={Boolean(data.dimensions_mm)}
+          label={`3D view of ${data.title}`}
+          environment={environmentOptions(DEFAULT_LIGHT)}
+          autoRotate={params.get('autorotate') === '1'}
+          cooperative // The host page keeps its scrolling; Ctrl/⌘ + scroll zooms.
+          onViewer={setViewer}
+          onLoaded={() => setLoaded(true)}
+        />
+      ) : (
+        <div className="stage-loading">
+          <div className="ring" data-indeterminate />
+        </div>
+      )}
+      <div className="stage-top">
+        {data ? <span className="glass glass-pill">{data.title}</span> : <span />}
+        <button type="button" className="glass glass-pill" style={{ cursor: 'pointer' }} onClick={() => viewer?.resetView()} aria-label="Reset view">
+          <Icon name="reset" />
+        </button>
+      </div>
+      <a className="glass glass-pill embed-brand" href={`/objects/${objectId}`} target="_blank" rel="noopener">
+        Open in Vitrine <Icon name="external" />
+      </a>
     </div>
   );
 }
