@@ -1398,6 +1398,146 @@ textarea {
   color: var(--text-2);
 }
 
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px 32px;
+  display: grid;
+  align-content: start;
+  gap: 20px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--hairline);
+}
+
+.fact {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.fact dt {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.group {
+  display: grid;
+  gap: 12px;
+}
+
+.group-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.row-between {
+  justify-content: space-between;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+.list-item[data-active] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.list-item button.list-main {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.list-item h4 {
+  font-size: 15px;
+  font-family: var(--font);
+}
+
+.list-item p {
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.num {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.measure-value {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.slider-row {
+  display: grid;
+  gap: 6px;
+}
+
+.slider-row .row-between {
+  font-size: 14px;
+}
+
+.slider-row output {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Create ---------- */
 
 .create-layout {
@@ -1823,6 +1963,191 @@ details summary {
 
 .auth-card h1 {
   font-size: 32px;
+}
+
+/* ---------- Object record, rights, note categories, inspection ---------- */
+
+:root {
+  /* Note categories. Dark enough for white numbers on pins (4.5:1 or more). */
+  --kind-note: #48484a;
+  --kind-detail: #0062c4;
+  --kind-inscription: #8944ab;
+  --kind-damage: #c9001a;
+  --kind-repair: #1b7f37;
+}
+
+.small {
+  font-size: 13px;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.panel-eyebrow {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  letter-spacing: 0;
+}
+
+.record {
+  display: grid;
+  margin: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.record > div {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.record dt {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.record dd {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rights {
+  display: grid;
+  gap: 12px;
+}
+
+.license {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  padding: 6px 12px;
+  border-radius: var(--pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.license svg {
+  width: 16px;
+  height: 16px;
+}
+
+.vw-pin[data-kind] {
+  background: var(--kind-note);
+}
+
+.vw-pin[data-kind='detail'],
+.num[data-kind='detail'],
+.kind-dot[data-kind='detail'] {
+  background: var(--kind-detail);
+}
+
+.vw-pin[data-kind='inscription'],
+.num[data-kind='inscription'],
+.kind-dot[data-kind='inscription'] {
+  background: var(--kind-inscription);
+}
+
+.vw-pin[data-kind='damage'],
+.num[data-kind='damage'],
+.kind-dot[data-kind='damage'] {
+  background: var(--kind-damage);
+}
+
+.vw-pin[data-kind='repair'],
+.num[data-kind='repair'],
+.kind-dot[data-kind='repair'] {
+  background: var(--kind-repair);
+}
+
+.vw-pin[data-active] {
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.35);
+}
+
+.num[data-kind] {
+  color: #fff;
+}
+
+.num[data-kind='note'],
+.kind-dot[data-kind='note'] {
+  background: var(--kind-note);
+}
+
+.kind-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.note-kind {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.note-kind[data-kind='damage'] {
+  color: var(--danger);
+}
+
+.note-kind[data-kind='detail'] {
+  color: var(--accent-text);
+}
+
+.dialog-wide {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.edit-form {
+  display: grid;
+  gap: 22px;
+}
+
+.edit-form fieldset {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.edit-form legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.field-wide {
+  grid-column: 1 / -1;
 }
 
 /* ---------- Navigation search, page heads, upload photo check ---------- */
