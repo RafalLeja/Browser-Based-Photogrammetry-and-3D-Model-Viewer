@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
+from app.worker.runner import Worker
 
 CURATOR = {"login": "curator", "password": "correct horse battery staple"}
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 256
@@ -46,6 +47,11 @@ def curator(client: TestClient) -> TestClient:
     response = client.post("/api/v1/auth/login", json=CURATOR)
     assert response.status_code == 200, response.text
     return client
+
+
+@pytest.fixture
+def worker(client: TestClient, settings: Settings) -> Worker:
+    return Worker(client.app.state.sessionmaker, settings)
 
 
 def photos(count: int, data: bytes = JPEG) -> list[tuple[str, tuple[str, bytes, str]]]:

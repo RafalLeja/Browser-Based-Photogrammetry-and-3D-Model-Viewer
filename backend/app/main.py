@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.health import router as health_router
+from app.api.routes.jobs import router as jobs_router
+from app.api.routes.objects import router as objects_router
 from app.api.routes.uploads import router as uploads_router
 from app.core.config import Settings
 from app.core.logging_config import setup_logging
@@ -15,6 +17,7 @@ from app.core.security import RateLimiter
 from app.database.base import Base
 from app.database.session import make_engine, make_sessionmaker
 from app.seed import seed
+from app.worker.runner import Worker, recover_interrupted
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +37,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Base.metadata.create_all(engine)
         with sessions() as db:
             seed(db, settings)
+        if interrupted := recover_interrupted(sessions):
+            logger.warning("Marked %d interrupted job(s) as failed", interrupted)
+        if app.state.worker:
+            app.state.worker.start()
         logger.info("Vitrine API started")
         yield
+        if app.state.worker:
+            app.state.worker.stop()
         engine.dispose()
 
     app = FastAPI(
@@ -49,7 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = sessions
-    app.state.worker = None
+    app.state.worker = Worker(sessions, settings) if settings.embedded_worker else None
     app.state.login_limiter = RateLimiter(settings.login_attempts_per_minute, 60)
     app.state.upload_limiter = RateLimiter(settings.uploads_per_hour, 3600)
 
@@ -82,7 +91,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for router in (
         health_router,
         auth_router,
+        objects_router,
         uploads_router,
+        jobs_router,
     ):
         app.include_router(router, prefix="/api/v1")
     return app

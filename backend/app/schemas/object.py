@@ -93,3 +93,16 @@ class JobOut(BaseModel):
     started_at: str | None
     finished_at: str | None
     log: str | None = None
+
+
+class StageOut(BaseModel):
+    key: str
+    label: str
+    description: str
+
+
+class PipelineInfo(BaseModel):
+    mode: str
+    reason: str
+    stages: list[StageOut]
+    limits: dict[str, int]
