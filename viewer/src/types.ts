@@ -296,6 +296,18 @@ export interface Pin {
  */
 export type ViewerErrorCode = 'load' | 'environment' | 'device-lost';
 
+/**
+ * Where a photo was taken, in model space: the camera centre, the three.js camera's orientation
+ * row by row (its columns are the camera's right, up and back directions), the vertical field of
+ * view in degrees and the photo's width / height.
+ */
+export interface PhotoPose {
+  position: Vec3;
+  rotation: number[];
+  fov: number;
+  aspect: number;
+}
+
 export interface ViewerEvents {
   progress: { url: string; loaded: number; total: number | null };
   loaded: ModelInfo;
@@ -321,6 +333,8 @@ export interface ViewerEvents {
   'camera-move': ViewState;
   /** A camera path playing: how far along it is (0 to 1); `playing` is false once it ends or stops. */
   'path-progress': { t: number; playing: boolean };
+  /** A photo's camera marker (setPhotoMarkers) was clicked: its index in the poses given. */
+  'photo-pick': { index: number };
 }
 
 export type Unsubscribe = () => void;
@@ -356,6 +370,14 @@ export interface Viewer {
   playCameraPath(path: ViewState[], options?: { duration?: number; loop?: boolean; at?: number }): void;
   /** Stops a playing camera path where it is. */
   stopCameraPath(): void;
+  /** Draws a small camera where each photo was taken; a click on one emits 'photo-pick'. null removes them. */
+  setPhotoMarkers(poses: PhotoPose[] | null): void;
+  /**
+   * Looks through a photo's camera: its place, direction and tilt, with the field of view that
+   * shows the whole photo centred in the view (as CSS `object-fit: contain` draws it). The camera
+   * stays there until null, which returns to the view from before.
+   */
+  showPhoto(pose: PhotoPose | null): void;
   /**
    * Plays a camera path once and records the 3D view as a video (WebM, or MP4 where only that
    * records). Labels and pins drawn over the view are not in it.

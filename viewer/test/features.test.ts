@@ -5,6 +5,7 @@ import type { Annotation } from '../src/api.ts';
 import { fuzzyMatch, niceTicks } from '../src/lib/format.ts';
 import { nextPhase } from '../src/lib/kiosk.ts';
 import { citation, identifierUrl, licenseBadge, parseCoordinates, reportOrder, reuseGrade } from '../src/lib/museum.ts';
+import { NO_ZOOM, clampZoom, zoomAbout } from '../src/lib/photo-zoom.ts';
 import {
   assessPhotos,
   differenceHash,
@@ -173,4 +174,11 @@ test('the kiosk loop turns the object, tours its notes, then moves on', () => {
   assert.deepEqual(nextPhase({ kind: 'note', index: 0 }, 2), { kind: 'note', index: 1 });
   assert.equal(nextPhase({ kind: 'note', index: 1 }, 2), 'next-object');
   assert.equal(nextPhase({ kind: 'turn' }, 0), 'next-object');
+});
+
+test('zooming into a photo keeps the point under the pointer and the stage covered', () => {
+  const zoomed = zoomAbout(NO_ZOOM, 2, 100, 50, 400, 300);
+  assert.deepEqual(zoomed, { scale: 2, x: -100, y: -50 }); // (100, 50) stays under the pointer
+  assert.deepEqual(zoomAbout(zoomed, 0.25, 0, 0, 400, 300), NO_ZOOM); // never below the whole picture
+  assert.deepEqual(clampZoom(2, 50, -1000, 400, 300), { scale: 2, x: 0, y: -300 }); // no edge pulled inside
 });

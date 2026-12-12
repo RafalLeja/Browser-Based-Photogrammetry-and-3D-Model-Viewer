@@ -1,19 +1,21 @@
 // The object page: the 3D stage with its tool dock, and a side panel with the object's details,
 // notes, measurements, lighting and inspection tools. It talks to the viewer only through its
 // public API.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, type Annotation, type SharedViewState } from '../api';
+import { api, type Annotation, type Photo, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
 import { MEASURE_KINDS, azimuth, compassPoint, isViewState, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
 import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
+import { PhotoOverlay } from '../components/photo-overlay';
 import type { SplatControls } from '../components/splat-stage';
 import { ConfirmDialog, Dialog, EmptyState, ErrorState, useAsync, useDocumentTitle, useInterval, useToast } from '../components/ui';
 import { escapeHtml, formatCount } from '../lib/format';
 import { DEFAULT_LIGHT, lightDirection, sharedLight, type LightState } from '../lib/light';
 import { citation } from '../lib/museum';
+import { NO_ZOOM, zoomAbout, type PhotoZoom } from '../lib/photo-zoom';
 import {
   EditObjectDialog,
   InspectPanel,
@@ -25,6 +27,7 @@ import {
   type Backdrop,
   ViewPanel,
   CameraPathSection,
+  PhotosSection,
   type CameraPath,
   WHOLE_BOX,
   DEFAULT_CAMERA,
@@ -102,6 +105,7 @@ const SHORTCUTS: [string, string][] = [
   ['Arrow keys', 'Pan, with the 3D view focused'],
   ['Shift + arrows', 'Turn the model'],
   ['Esc', 'Stop the current tool'],
+  ['← →, Esc', 'Previous or next photo, and back to the model, when looking through a photo'],
   ['?', 'This list'],
 ];
 
@@ -183,6 +187,14 @@ export function ViewerPage() {
   const [backdrop, setBackdrop] = useState<Backdrop>(storedBackdrop);
   const pathKey = `vitrine.cameraPath.${objectId}`;
   const [cameraPath, setCameraPath] = useState<CameraPath>(() => storedPath(pathKey));
+  const showsPhotos = Boolean(object.data?.photo_count) && (curator || Boolean(object.data?.photos_public));
+  const photos = useAsync(() => (showsPhotos ? api.photos(objectId) : Promise.resolve<Photo[]>([])), [objectId, showsPhotos]);
+  const photoList = photos.data ?? [];
+  const [photoMarkers, setPhotoMarkers] = useState(false);
+  const [photoIndex, setPhotoIndex] = useState<number | null>(null);
+  const [photoOpacity, setPhotoOpacity] = useState(1);
+  const [photoZoom, setPhotoZoom] = useState<PhotoZoom>(NO_ZOOM);
+  const photo = photoIndex === null ? null : (photoList[photoIndex] ?? null);
   const [dialog, setDialog] = useState<'share' | 'cite' | 'edit' | 'shortcuts' | null>(null);
   const [shareLink, setShareLink] = useState<{ url: string; embed: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'object' } | { kind: 'note'; id: number } | null>(null);
@@ -219,6 +231,7 @@ export function ViewerPage() {
         setTab('notes');
         viewer.setTool('orbit');
       }),
+      viewer.on('photo-pick', ({ index }) => setPhotoIndex(index)),
     ];
     return () => offs.forEach((off) => off());
   }, [viewer]);
@@ -318,6 +331,16 @@ export function ViewerPage() {
   useEffect(() => {
     viewer?.setActivePin(activePin);
   }, [viewer, activePin]);
+
+  useEffect(() => {
+    if (viewer && info) viewer.setPhotoMarkers(photoMarkers ? (photos.data ?? null) : null);
+  }, [viewer, info, photoMarkers, photos.data]);
+
+  useEffect(() => {
+    if (!viewer || !info) return;
+    viewer.showPhoto(photo);
+    setPhotoZoom(NO_ZOOM);
+  }, [viewer, info, photo]);
 
   useEffect(() => {
     if (viewer && info) viewer.setRenderMode(renderMode);
@@ -441,6 +464,12 @@ export function ViewerPage() {
       const target = event.target as HTMLElement;
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
+      if (photo && ['escape', 'arrowleft', 'arrowright'].includes(key)) {
+        const step = key === 'arrowright' ? 1 : -1;
+        setPhotoIndex((index) => (key === 'escape' || index === null ? null : (index + step + photoList.length) % photoList.length));
+        event.preventDefault();
+        return;
+      }
       if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4', '5'].includes(key)) return; // tools of the mesh view
       if (camera.navigation === 'fly' && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return; // flying
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
@@ -469,6 +498,7 @@ export function ViewerPage() {
       return;
     }
     // The mesh's tools would float over the splats without acting on them.
+    setPhotoIndex(null);
     setTool('orbit');
     setSection((s) => ({ ...s, enabled: false }));
     setDimensions(false);
@@ -476,12 +506,15 @@ export function ViewerPage() {
   }
 
   function resetView() {
-    if (photoreal) splats.current?.reset();
+    if (photo) setPhotoIndex(null);
+    else if (photoreal) splats.current?.reset();
     else viewer?.resetView();
   }
 
   function zoom(factor: number) {
-    if (photoreal) splats.current?.zoom(factor);
+    const box = stageRef.current?.getBoundingClientRect();
+    if (photo && box) setPhotoZoom((z) => zoomAbout(z, 1 / factor, box.width / 2, box.height / 2, box.width, box.height));
+    else if (photoreal) splats.current?.zoom(factor);
     else viewer?.zoom(factor);
   }
 
@@ -656,7 +689,14 @@ export function ViewerPage() {
 
   return (
     <div className="object-layout">
-      <section className="stage" ref={stageRef} aria-label="3D view" data-backdrop={backdrop}>
+      <section
+        className="stage"
+        ref={stageRef}
+        aria-label="3D view"
+        data-backdrop={backdrop}
+        data-photo={photo ? '' : undefined}
+        style={photo ? ({ '--photo-x': `${photoZoom.x}px`, '--photo-y': `${photoZoom.y}px`, '--photo-scale': photoZoom.scale } as CSSProperties) : undefined}
+      >
         {data && data.model_url ? (
           <ModelStage
             url={data.model_url}
@@ -731,6 +771,20 @@ export function ViewerPage() {
             ) : null}
           </div>
         </div>
+
+        {photo && photoIndex !== null ? (
+          <PhotoOverlay
+            photo={photo}
+            index={photoIndex}
+            count={photoList.length}
+            opacity={photoOpacity}
+            stage={stageRef}
+            onIndex={setPhotoIndex}
+            onOpacity={setPhotoOpacity}
+            onZoom={setPhotoZoom}
+            onClose={() => setPhotoIndex(null)}
+          />
+        ) : null}
 
         {viewer && info && !photoreal ? <Compass viewer={viewer} /> : null}
 
@@ -923,6 +977,15 @@ export function ViewerPage() {
               onPreset={(direction) => viewer?.viewFrom(direction)}
               onWhole={resetView}
             >
+              {photoList.length ? (
+                <PhotosSection
+                  count={photoList.length}
+                  shown={photoMarkers}
+                  disabled={!info || Boolean(photoreal)}
+                  onShow={setPhotoMarkers}
+                  onOpen={() => setPhotoIndex(0)}
+                />
+              ) : null}
               <CameraPathSection
                 viewer={viewer}
                 path={cameraPath}

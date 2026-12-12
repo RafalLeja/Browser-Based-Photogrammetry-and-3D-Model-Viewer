@@ -400,6 +400,7 @@ export function EditObjectDialog(props: { object: CollectionObject; open: boolea
         record: Object.fromEntries(RECORD_FIELDS.map((field) => [field.key, text(`record-${field.key}`)])),
         license: license || null,
         alt_text: text('alt_text') || null,
+        ...(object.photo_count ? { photos_public: data.get('photos_public') === 'on' } : {}),
       });
       props.onClose();
     } catch (err) {
@@ -456,6 +457,12 @@ export function EditObjectDialog(props: { object: CollectionObject; open: boolea
             <textarea id="edit-alt" name="alt_text" className="textarea" rows={2} maxLength={1000} defaultValue={object.alt_text ?? ''} />
             <span className="hint">One or two sentences on what the model shows, read out to screen-reader users.</span>
           </div>
+          {object.photo_count ? (
+            <label className="switch">
+              <input type="checkbox" name="photos_public" defaultChecked={object.photos_public} />
+              Show the {object.photo_count} photos to visitors
+            </label>
+          ) : null}
         </fieldset>
         {error ? <Notice kind="danger">{error}</Notice> : null}
         <div className="dialog-actions">
@@ -816,6 +823,24 @@ export function ViewPanel(props: {
       </Section>
       {props.children}
     </>
+  );
+}
+
+/** Where the photos were taken: their cameras drawn in the view, and a way to look through them. */
+export function PhotosSection(props: { count: number; shown: boolean; disabled: boolean; onShow: (shown: boolean) => void; onOpen: () => void }) {
+  return (
+    <Section title="Photos in place">
+      <p className="muted small">
+        {props.count} {props.count === 1 ? 'photo has' : 'photos have'} a known camera position. Look through one to compare the photo with the model; click a camera in the view to open its photo.
+      </p>
+      <label className="switch">
+        <input type="checkbox" checked={props.shown} onChange={(event) => props.onShow(event.target.checked)} disabled={props.disabled} />
+        Show where they were taken
+      </label>
+      <button type="button" className="btn btn-sm" onClick={props.onOpen} disabled={props.disabled}>
+        <Icon name="camera" /> Look through the photos
+      </button>
+    </Section>
   );
 }
 

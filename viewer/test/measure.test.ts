@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boxPlanes, cameraPathView, clipBoxBounds, deadZone, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { boxPlanes, cameraPathView, clipBoxBounds, deadZone, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, photoFov, sectionPlane } from '../src/measure.ts';
 import type { ViewState } from '../src/types.ts';
 import { formatLength } from '../src/units.ts';
 
@@ -98,4 +98,10 @@ test('a camera path passes through every keyframe and runs smoothly between them
   assert.deepEqual(cameraPathView([view(1)], 0.7), view(1));
   assert.deepEqual(cameraPathView(path, -1), path[0]);
   assert.deepEqual(cameraPathView(path, 2), path[3]);
+});
+
+test('a photo is shown whole: a wider view keeps its height, a narrower one its width', () => {
+  assert.equal(photoFov(50, 1.5, 2), 50);
+  const half = Math.tan((photoFov(50, 1.5, 1) * Math.PI) / 360);
+  assert.ok(Math.abs(half - Math.tan((25 * Math.PI) / 180) * 1.5) < 1e-12);
 });

@@ -16,7 +16,7 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { ELEVATION_COLORS, boxPlanes, cameraPathView, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { ELEVATION_COLORS, boxPlanes, cameraPathView, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, photoFov, sectionPlane, subjectCrop } from './measure';
 import { centroid, pathLength, sliceTriangle } from './geometry';
 import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
@@ -42,6 +42,7 @@ import type {
   ClipBoxOptions,
   ClipKeep,
   Navigation,
+  PhotoPose,
   Projection,
   ToneMappingName,
   Tool,
@@ -68,7 +69,15 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** The widest image a browser encodes as WebP. */
 const MAX_WEBP_SIZE = 16383;
 const FLIGHT_MS = 750;
+/** A click this close to a photo's camera marker, in CSS pixels, picks it. */
+const MARKER_PICK_PX = 16;
 const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+
+/** A photo's camera orientation (its columns: right, up, back) as a matrix. */
+function photoBasis(pose: PhotoPose): THREE.Matrix4 {
+  const r = pose.rotation;
+  return new THREE.Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1);
+}
 
 /** Turns `point` around `pivot`: `yaw` about the up axis, `pitch` towards or away from it (radians). */
 function turnAround(point: THREE.Vector3, pivot: THREE.Vector3, yaw: number, pitch: number): void {
@@ -199,6 +208,10 @@ class ViewerImpl implements Viewer {
   private gamepadSeen = false;
   private steering = false;
   private pathPlayback: { path: ViewState[]; duration: number; loop: boolean; start: number } | null = null;
+  private photoPose: PhotoPose | null = null;
+  private beforePhoto: { view: ViewState; fov: number } | null = null;
+  /** The cameras drawn where the photos were taken, and the middle of each one's frame, for picking. */
+  private photoMarkers: { lines: THREE.LineSegments; centers: THREE.Vector3[] } | null = null;
   /** Render-on-demand: set whenever the picture may have changed. */
   private needsRender = true;
   private lastOcclusion = 0;
@@ -313,6 +326,7 @@ class ViewerImpl implements Viewer {
       renderer.setSize(width, height, false);
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
+      this.placePhotoCamera(); // a new shape needs another field of view to show the whole photo
       // A layout that settles after loading must not leave the model cropped, so the camera
       // refits along its current direction. Once the user has moved it, their view stays.
       if (!this.userMovedCamera) {
@@ -613,7 +627,7 @@ class ViewerImpl implements Viewer {
   }
 
   setFov(degrees: number): void {
-    if (!Number.isFinite(degrees)) return;
+    if (!Number.isFinite(degrees) || this.photoPose) return; // the photo sets it
     this.camera.fov = THREE.MathUtils.clamp(degrees, 20, 100);
     this.camera.updateProjectionMatrix();
     this.occlusionStale = true;
@@ -658,14 +672,14 @@ class ViewerImpl implements Viewer {
 
   setViewLocked(locked: boolean): void {
     this.viewLocked = locked;
-    this.controls.enabled = !locked;
+    this.controls.enabled = !locked && !this.photoPose;
     this.flight = null;
     this.keysDown.clear();
   }
 
   /** The camera the scene is drawn and picked with: the perspective one, or the orthographic one placed to match it. */
   private activeCamera(): THREE.Camera {
-    if (this.projectionMode === 'perspective' || this.navigationMode === 'fly') return this.camera;
+    if (this.projectionMode === 'perspective' || this.navigationMode === 'fly' || this.photoPose) return this.camera;
     const target = this.controls.target;
     const distance = this.camera.position.distanceTo(target);
     const half = distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
@@ -746,6 +760,91 @@ class ViewerImpl implements Viewer {
     this.pathPlayback = null;
     this.emitter.emit('path-progress', { t: ((performance.now() - playback.start) / playback.duration) % 1, playing: false });
     this.emitter.emit('view-change', this.getView());
+  }
+
+  setPhotoMarkers(poses: PhotoPose[] | null): void {
+    if (this.photoMarkers) {
+      this.photoMarkers.lines.removeFromParent();
+      this.photoMarkers.lines.geometry.dispose();
+      (this.photoMarkers.lines.material as THREE.Material).dispose();
+      this.photoMarkers = null;
+    }
+    if (poses?.length) {
+      const depth = (this.modelSphere?.radius ?? 1) * 0.08;
+      const points: number[] = [];
+      const centers: THREE.Vector3[] = [];
+      for (const pose of poses) {
+        const basis = photoBasis(pose);
+        const apex = new THREE.Vector3(...pose.position);
+        const half = Math.tan(THREE.MathUtils.degToRad(pose.fov) / 2) * depth;
+        const corner = (x: number, y: number) => new THREE.Vector3(x * half * pose.aspect, y * half, -depth).applyMatrix4(basis).add(apex);
+        const corners = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+        const top = new THREE.Vector3(0, half * 1.5, -depth).applyMatrix4(basis).add(apex); // shows which way is up
+        corners.forEach((c, i) => points.push(...apex.toArray(), ...c.toArray(), ...c.toArray(), ...corners[(i + 1) % 4].toArray()));
+        points.push(...corners[2].toArray(), ...top.toArray(), ...top.toArray(), ...corners[3].toArray());
+        centers.push(new THREE.Vector3(0, 0, -depth).applyMatrix4(basis).add(apex));
+      }
+      const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+      const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x4cc2ff }));
+      lines.visible = !this.photoPose;
+      this.scene.add(lines);
+      this.photoMarkers = { lines, centers };
+    }
+    this.needsRender = true;
+  }
+
+  showPhoto(pose: PhotoPose | null): void {
+    if (pose) {
+      this.beforePhoto ??= { view: this.getView(), fov: this.camera.fov };
+      this.stopCameraPath();
+      this.flight = null;
+      this.userMovedCamera = true; // a resize must not refit the camera away from the photo
+      this.photoPose = pose;
+      this.placePhotoCamera();
+    } else if (this.photoPose && this.beforePhoto) {
+      this.photoPose = null;
+      this.camera.fov = this.beforePhoto.fov;
+      this.camera.updateProjectionMatrix();
+      this.applyView(this.beforePhoto.view);
+      this.beforePhoto = null;
+    } else {
+      return; // not looking through a photo: nothing to leave
+    }
+    this.controls.enabled = !this.viewLocked && !this.photoPose;
+    if (this.photoMarkers) this.photoMarkers.lines.visible = !this.photoPose;
+    this.occlusionStale = true;
+    this.needsRender = true;
+    this.emitter.emit('view-change', this.getView());
+  }
+
+  private placePhotoCamera(): void {
+    const pose = this.photoPose;
+    if (!pose) return;
+    this.camera.position.set(...pose.position);
+    this.camera.quaternion.setFromRotationMatrix(photoBasis(pose));
+    this.camera.fov = photoFov(pose.fov, pose.aspect, this.camera.aspect);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    // The orbit target goes ahead of the photo, so the view reads sensibly (getView, the lights).
+    const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.controls.target.copy(this.camera.position).addScaledVector(ahead, this.modelSphere?.radius ?? 1);
+    this.keyLight.target.position.copy(this.controls.target);
+    this.updateKeyLightPosition();
+  }
+
+  private pickPhotoMarker(event: PointerEvent): void {
+    if (!this.photoMarkers || this.photoPose) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const camera = this.activeCamera();
+    let best = -1;
+    let nearest = MARKER_PICK_PX;
+    this.photoMarkers.centers.forEach((center, index) => {
+      const p = center.clone().project(camera);
+      if (p.z > 1) return; // behind the camera
+      const gap = Math.hypot(rect.left + ((p.x + 1) / 2) * rect.width - event.clientX, rect.top + ((1 - p.y) / 2) * rect.height - event.clientY);
+      if (gap < nearest) [best, nearest] = [index, gap];
+    });
+    if (best >= 0) this.emitter.emit('photo-pick', { index: best });
   }
 
   async recordCameraPath(path: ViewState[], options?: { duration?: number; fps?: number }): Promise<Blob> {
@@ -1204,6 +1303,7 @@ class ViewerImpl implements Viewer {
       helper.geometry.dispose();
       (helper.material as THREE.Material).dispose();
     }
+    this.setPhotoMarkers(null);
     this.shadow.dispose();
     this.replaceEnvironment(null, null);
     this.pmrem.dispose();
@@ -1248,8 +1348,9 @@ class ViewerImpl implements Viewer {
       this.needsRender = true;
     }
     const delta = this.timer.getDelta();
-    if (this.navigationMode === 'fly' && !this.flight) this.keepTargetClose();
-    const steered = !this.viewLocked && this.steer(delta);
+    const photo = this.photoPose !== null; // the camera stays put while looking through a photo
+    if (this.navigationMode === 'fly' && !this.flight && !photo) this.keepTargetClose();
+    const steered = !this.viewLocked && !photo && this.steer(delta);
     for (const code of this.keysUp) this.keysDown.delete(code);
     this.keysUp.clear();
     if (steered) this.stopCameraPath();
@@ -1257,7 +1358,7 @@ class ViewerImpl implements Viewer {
     else if (this.steering) this.emitter.emit('view-change', this.getView()); // keys or sticks let go
     this.steering = steered;
     // update() returns true while damping or auto-rotate still moves the camera.
-    const moved = this.controls.update(delta);
+    const moved = !photo && this.controls.update(delta); // update() would turn the photo's tilt away
     if (moved) this.occlusionStale = true;
     const occlusionDue = this.occlusionStale && now - this.lastOcclusion > OCCLUSION_INTERVAL_MS;
     if (!moved && !this.needsRender && !occlusionDue) return; // Nothing changed: skip the frame.
@@ -1293,9 +1394,11 @@ class ViewerImpl implements Viewer {
     const onUp = (event: PointerEvent) => {
       const down = this.pointerDown;
       this.pointerDown = null;
-      if (!down || event.button !== 0 || this.currentTool === 'orbit') return;
+      if (!down || event.button !== 0) return;
       const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
-      if (moved < CLICK_SLOP_PX && performance.now() - down.time < CLICK_MAX_MS) this.onClick(event);
+      if (moved >= CLICK_SLOP_PX || performance.now() - down.time >= CLICK_MAX_MS) return;
+      if (this.currentTool === 'orbit') this.pickPhotoMarker(event);
+      else this.onClick(event);
     };
     const onMove = (event: PointerEvent) => {
       if (this.currentTool === 'inspect' && !this.inspectHeld && !this.pointerDown) {

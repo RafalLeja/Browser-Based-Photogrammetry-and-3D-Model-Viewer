@@ -1,6 +1,6 @@
 // Typed client for the Vitrine API. Requests go to /api on the same origin (Vite proxies it in
 // development, nginx in production), so the HttpOnly session cookie travels with them.
-import type { Vec3 } from './types';
+import type { PhotoPose, Vec3 } from './types';
 
 export const API = '/api/v1';
 
@@ -54,6 +54,9 @@ export interface CollectionObject {
   unit_scale: number | null;
   /** What the photos' EXIF says about the capture; null without EXIF. Times are ISO, without a time zone. */
   capture: { photos: number; devices: { name: string; photos: number }[]; first: string | null; last: string | null } | null;
+  /** Photos with a known camera position (api.photos). Visitors see them only when `photos_public`. */
+  photo_count: number;
+  photos_public: boolean;
   triangles: number | null;
   file_size: number | null;
   thumbnail_url: string | null;
@@ -141,7 +144,13 @@ export interface Stats {
   recent_jobs: Job[];
 }
 
-export type ObjectPatch = Partial<Pick<CollectionObject, 'title' | 'description' | 'tags' | 'dimensions_mm' | 'unit_scale' | 'record' | 'license' | 'alt_text'>>;
+export type ObjectPatch = Partial<Pick<CollectionObject, 'title' | 'description' | 'tags' | 'dimensions_mm' | 'unit_scale' | 'record' | 'license' | 'alt_text' | 'photos_public'>>;
+
+/** Where a photo was taken, and where to fetch it (without its metadata, so unrotated, as COLMAP read it). */
+export interface Photo extends PhotoPose {
+  name: string;
+  url: string;
+}
 export type NoteFields = Pick<Annotation, 'title' | 'text' | 'category' | 'severity'>;
 
 export interface Stage {
@@ -225,6 +234,7 @@ export const api = {
   /** Counts a visitor's visit (the server ignores curators and repeat visits). */
   visit: (id: number) => request<void>(`/objects/${id}/visit`, { method: 'POST' }),
   downloadUrl: (id: number) => `${API}/objects/${id}/download`,
+  photos: (id: number) => request<Photo[]>(`/objects/${id}/photos`),
   stats: () => request<Stats>('/stats'),
   deleteObject: (id: number) => request<void>(`/objects/${id}`, { method: 'DELETE' }),
   setThumbnail: (id: number, image: Blob) =>

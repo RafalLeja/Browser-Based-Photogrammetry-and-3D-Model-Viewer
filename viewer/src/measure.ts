@@ -29,6 +29,16 @@ export function isViewState(value: unknown): value is ViewState {
 }
 
 /**
+ * The vertical field of view (degrees) that shows a photo whole and centred, as CSS
+ * `object-fit: contain` draws it: a view wider than the photo matches its height, a narrower one
+ * its width.
+ */
+export function photoFov(fov: number, photoAspect: number, viewAspect: number): number {
+  const half = Math.tan((fov * Math.PI) / 360) * Math.max(1, photoAspect / viewAspect);
+  return (Math.atan(half) * 360) / Math.PI;
+}
+
+/**
  * The camera at `t` (0 to 1) along a path through keyframes: a Catmull-Rom curve through each
  * keyframe in turn, so the camera passes every one and turns smoothly between them. Each leg
  * takes the same time.

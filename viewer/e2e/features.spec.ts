@@ -265,6 +265,56 @@ test('elevation colours with a legend, and a plain backdrop', async ({ page, req
   await expect(page.locator('.stage')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
 
+test('photos in place: cameras where they were taken, a photo over the view, crossfade, zoom, next and back', async ({ page, request }) => {
+  const id = await helmetId(request);
+  // Two photos: one from the south looking north, one from the east looking west.
+  const photos = [
+    { name: '0001.jpg', position: [0, 0, 3], rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1], fov: 40, aspect: 1.5 },
+    { name: '0002.jpg', position: [3, 0, 0], rotation: [0, 0, 1, 0, 1, 0, -1, 0, 0], fov: 40, aspect: 1.5 },
+  ].map((pose) => ({ ...pose, url: `/api/v1/objects/${id}/photos/${pose.name}` }));
+  await page.route(`**/api/v1/objects/${id}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), photo_count: 2, photos_public: true } });
+  });
+  await page.route(`**/api/v1/objects/${id}/photos`, (route) => route.fulfill({ json: photos }));
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#c33"/></svg>';
+  await page.route(`**/api/v1/objects/${id}/photos/*.jpg`, (route) => route.fulfill({ body: svg, contentType: 'image/svg+xml' }));
+
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  const canvas = page.locator('.stage canvas');
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: 'Zoom out' }).click(); // the cameras stand around the helmet
+  await page.waitForTimeout(500);
+  const before = await canvas.screenshot();
+  await page.getByLabel('Show where they were taken').check();
+  await expect.poll(async () => (await canvas.screenshot()).equals(before)).toBe(false); // the cameras are drawn
+
+  await page.getByRole('button', { name: 'Look through the photos' }).click();
+  const bar = page.getByRole('group', { name: 'Photo in place' });
+  await expect(bar.getByText('Photo 1 of 2')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeVisible(); // the camera stands where the photo was taken
+  const photo = page.getByRole('img', { name: 'Photo 1, seen from where it was taken' });
+  await expect(photo).toHaveAttribute('src', photos[0].url);
+
+  await bar.getByLabel('Photo opacity').fill('0.3');
+  await expect(photo).toHaveCSS('opacity', '0.3');
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => page.locator('.stage').evaluate((stage) => Number((stage as HTMLElement).style.getPropertyValue('--photo-scale')))).toBeGreaterThan(1);
+
+  await bar.getByRole('button', { name: 'Next photo' }).click();
+  await expect(bar.getByText('Photo 2 of 2')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible();
+  await page.keyboard.press('ArrowRight'); // wraps round to the first
+  await expect(bar.getByText('Photo 1 of 2')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeHidden();
+  await expect(page.locator('.photo-image')).toHaveCount(0);
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeHidden(); // back to the view from before
+});
+
 test('a point cloud gets bigger points and colours by height', async ({ page, request }) => {
   // A 40 × 40 grid of coloured points on a slope, served in place of the helmet.
   const rows: string[] = [];
