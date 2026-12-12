@@ -16,6 +16,8 @@ import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
 import { dimensionEdges, distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { centroid, pathLength } from './geometry';
+import { MIN_POINTS, POINTS_NEEDED, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
 import { disposeModel, measureModel, modelStats, orientUp, plyObject, prepareModel } from './model';
 import { Overlay, type MeasureView, type PinView, type ScreenPoint } from './overlay';
@@ -26,6 +28,7 @@ import type {
   EnvironmentPreset,
   LightingUpdate,
   LoadOptions,
+  MeasureKind,
   Measurement,
   ModelInfo,
   Pin,
@@ -152,8 +155,11 @@ class ViewerImpl implements Viewer {
   private currentTool: Tool = 'orbit';
   private measurements: Measurement[] = [];
   private measureCount = 0;
-  private pendingStart: Vec3 | null = null;
+  private kind: MeasureKind = 'distance';
+  /** Points of the measurement in progress, in model space. */
+  private pending: Vec3[] = [];
   private hoverPoint: Vec3 | null = null;
+  private showLabels = true;
   private pointerDown: { x: number; y: number; time: number } | null = null;
   private hoverFrame = 0;
   private activePin: string | null = null;
@@ -556,8 +562,7 @@ class ViewerImpl implements Viewer {
   setTool(tool: Tool): void {
     if (tool === this.currentTool) return;
     this.currentTool = tool;
-    this.pendingStart = null;
-    this.hoverPoint = null;
+    this.dropPending();
     // The grab hand says "drag me"; a crosshair says "click a point".
     this.controls.cursorStyle = tool === 'orbit' ? 'grab' : 'auto';
     this.renderer.domElement.style.cursor = tool === 'orbit' ? '' : 'crosshair';
@@ -566,13 +571,51 @@ class ViewerImpl implements Viewer {
     this.emitter.emit('tool-change', { tool });
   }
 
+  get measureKind(): MeasureKind {
+    return this.kind;
+  }
+
+  setMeasureKind(kind: MeasureKind): void {
+    if (kind === this.kind) return;
+    this.kind = kind;
+    this.dropPending();
+  }
+
+  finishMeasurement(): void {
+    if (this.pending.length < MIN_POINTS[this.kind]) return;
+    const points = this.pending;
+    this.pending = [];
+    this.hoverPoint = null;
+    const world = points.map((p) => toVec3(this.toWorld(p)));
+    const computed = measureResults(this.kind, world);
+    this.emitter.emit('measure-progress', { kind: this.kind, points: 0 });
+    this.needsRender = true;
+    if (!computed) return; // Three points on one line make no circle, and so on.
+    const measurement: Measurement = {
+      id: `m${++this.measureCount}`,
+      kind: this.kind,
+      points,
+      world,
+      center: computed.center,
+      start: points[0],
+      end: points[points.length - 1],
+      distance: pathLength(points),
+      value: computed.results[0].value,
+      results: computed.results,
+    };
+    this.measurements = [...this.measurements, measurement];
+    this.emitter.emit('measure', structuredClone(measurement));
+    this.emitter.emit('measurements-change', { measurements: this.getMeasurements() });
+  }
+
   getMeasurements(): Measurement[] {
-    return this.measurements.map((m) => ({ ...m }));
+    return structuredClone(this.measurements);
   }
 
   undoMeasurement(): void {
-    if (this.pendingStart) {
-      this.pendingStart = null;
+    if (this.pending.length > 0) {
+      this.pending = this.pending.slice(0, -1);
+      this.emitter.emit('measure-progress', { kind: this.kind, points: this.pending.length });
     } else if (this.measurements.length > 0) {
       this.measurements = this.measurements.slice(0, -1);
       this.emitter.emit('measurements-change', { measurements: this.getMeasurements() });
@@ -580,8 +623,31 @@ class ViewerImpl implements Viewer {
     this.needsRender = true;
   }
 
+  removeMeasurement(id: string): void {
+    const kept = this.measurements.filter((m) => m.id !== id);
+    if (kept.length === this.measurements.length) return;
+    this.measurements = kept;
+    this.emitter.emit('measurements-change', { measurements: this.getMeasurements() });
+    this.needsRender = true;
+  }
+
+  focusMeasurement(id: string, options?: { animate?: boolean }): void {
+    const m = this.measurements.find((item) => item.id === id);
+    if (!m || !this.modelSphere) return;
+    const center = new THREE.Vector3(...centroid(m.world));
+    const reach = Math.max(...m.world.map((p) => center.distanceTo(new THREE.Vector3(...p))), this.modelSphere.radius * 0.05);
+    const direction = this.camera.position.clone().sub(this.controls.target).normalize();
+    const away = fitDistance(reach * 1.3, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect);
+    this.setView({ position: toVec3(center.clone().addScaledVector(direction, away)), target: toVec3(center) }, options);
+  }
+
+  setMeasurementLabels(show: boolean): void {
+    this.showLabels = show;
+    this.needsRender = true;
+  }
+
   clearMeasurements(): void {
-    this.pendingStart = null;
+    this.dropPending();
     if (this.measurements.length > 0) {
       this.measurements = [];
       this.emitter.emit('measurements-change', { measurements: [] });
@@ -849,7 +915,7 @@ class ViewerImpl implements Viewer {
       if (moved < CLICK_SLOP_PX && performance.now() - down.time < CLICK_MAX_MS) this.onClick(event);
     };
     const onMove = (event: PointerEvent) => {
-      if (this.currentTool !== 'measure' || !this.pendingStart || this.pointerDown) return;
+      if (this.currentTool !== 'measure' || this.pending.length === 0 || this.pointerDown) return;
       cancelAnimationFrame(this.hoverFrame);
       const { clientX, clientY } = event;
       // At most one raycast per frame while the pointer moves.
@@ -860,11 +926,13 @@ class ViewerImpl implements Viewer {
       });
     };
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' && this.currentTool === 'measure' && this.pending.length > 0) {
+        this.finishMeasurement();
+        return;
+      }
       if (event.key !== 'Escape' || this.currentTool === 'orbit') return;
-      if (this.pendingStart) {
-        this.pendingStart = null;
-        this.hoverPoint = null;
-        this.needsRender = true;
+      if (this.pending.length > 0) {
+        this.dropPending();
       } else {
         this.setTool('orbit');
       }
@@ -914,22 +982,25 @@ class ViewerImpl implements Viewer {
       this.emitter.emit('pin-place', { position: point, normal: this.toModelDirection(worldNormal) });
       return;
     }
-    if (!this.pendingStart) {
-      this.pendingStart = point;
-    } else {
-      const measurement: Measurement = {
-        id: `m${++this.measureCount}`,
-        start: this.pendingStart,
-        end: point,
-        distance: distance(this.pendingStart, point),
-      };
-      this.measurements = [...this.measurements, measurement];
-      this.pendingStart = null;
-      this.hoverPoint = null;
-      this.emitter.emit('measure', { ...measurement });
-      this.emitter.emit('measurements-change', { measurements: this.getMeasurements() });
+    const last = this.pending[this.pending.length - 1];
+    if (last && distance(last, point) < (this.modelSphere?.radius ?? 1) * 1e-3) {
+      // The second click of a double-click, on the same spot: it finishes a path or an area.
+      if (POINTS_NEEDED[this.kind] === Number.POSITIVE_INFINITY) this.finishMeasurement();
+      return;
     }
+    this.pending = [...this.pending, point];
     this.needsRender = true;
+    if (this.pending.length >= POINTS_NEEDED[this.kind]) this.finishMeasurement();
+    else this.emitter.emit('measure-progress', { kind: this.kind, points: this.pending.length });
+  }
+
+  /** Forgets the measurement in progress. */
+  private dropPending(): void {
+    const had = this.pending.length > 0;
+    this.pending = [];
+    this.hoverPoint = null;
+    this.needsRender = true;
+    if (had) this.emitter.emit('measure-progress', { kind: this.kind, points: 0 });
   }
 
   /** Builds a bounding-volume tree per mesh once, so each raycast takes microseconds, not a full scan. */
@@ -987,12 +1058,7 @@ class ViewerImpl implements Viewer {
       if (this.modelRoot.enabled && this.sectionPlane.distanceToPoint(world) < 0) point.visible = false;
       return { id: pin.id, title: pin.title, point, occluded: this.occluded.has(pin.id) };
     });
-    const measures: MeasureView[] = this.measurements.map((m) => ({
-      id: m.id,
-      a: this.project(this.toWorld(m.start)),
-      b: this.project(this.toWorld(m.end)),
-      label: this.length(m.distance),
-    }));
+    const measures: MeasureView[] = this.measurements.flatMap((m) => this.shapeViews(m.id, measurementShapes(m, this.currentUnits)));
     if (this.showDimensions && this.model) {
       const edges = dimensionEdges(toVec3(this.modelBox.min), toVec3(this.modelBox.max), toVec3(this.camera.position));
       for (const [id, [start, end]] of Object.entries(edges)) {
@@ -1005,18 +1071,39 @@ class ViewerImpl implements Viewer {
         });
       }
     }
-    if (this.pendingStart) {
-      const a = this.project(this.toWorld(this.pendingStart));
-      const end = this.hoverPoint ?? this.pendingStart;
-      measures.push({
-        id: 'pending',
-        a,
-        b: this.project(this.toWorld(end)),
-        label: this.hoverPoint ? this.length(distance(this.pendingStart, this.hoverPoint)) : '',
-        pending: true,
-      });
-    }
+    if (this.pending.length > 0) measures.push(...this.pendingViews());
     this.overlay.render(pins, measures);
+  }
+
+  /** Screen elements for the shapes of one measurement. */
+  private shapeViews(id: string, shapes: MeasureShapes, pending = false): MeasureView[] {
+    const at = (p: Vec3) => this.project(new THREE.Vector3(...p));
+    const label = (text: string) => (this.showLabels ? text : '');
+    return [
+      ...shapes.lines.map((line, i) => ({
+        id: `${id}-line${i}`,
+        a: at(line.a),
+        b: at(line.b),
+        label: label(line.label),
+        pending,
+        dots: false,
+        kind: line.guide ? ('guide' as const) : undefined,
+      })),
+      ...shapes.dots.map((dot, i) => ({ id: `${id}-dot${i}`, a: at(dot), b: at(dot), label: '', line: false })),
+      ...shapes.labels.map((text, i) => ({ id: `${id}-label${i}`, a: at(text.at), b: at(text.at), label: label(text.text), line: false, dots: false, center: true })),
+    ];
+  }
+
+  /** The measurement in progress: what it would measure with the pointer's point added, as it moves. */
+  private pendingViews(): MeasureView[] {
+    const points = this.hoverPoint ? [...this.pending, this.hoverPoint] : this.pending;
+    const world = points.map((p) => toVec3(this.toWorld(p)));
+    const computed = measureResults(this.kind, world);
+    if (computed) return this.shapeViews('pending', measurementShapes({ kind: this.kind, world, center: computed.center, results: computed.results }, this.currentUnits), true);
+    // Not a measurement yet (two points of an angle): the line so far, with the last segment's length.
+    return [
+      ...this.shapeViews('pending', { lines: world.slice(1).map((b, i) => ({ a: world[i], b, label: i === world.length - 2 ? this.length(distance(world[i], b)) : '' })), labels: [], dots: world }, true),
+    ];
   }
 
   /** A length in model units, written in the current units. */
@@ -1108,7 +1195,7 @@ class ViewerImpl implements Viewer {
 
   private clearTools(): void {
     this.measurements = [];
-    this.pendingStart = null;
+    this.pending = [];
     this.hoverPoint = null;
     this.occluded.clear();
     this.flight = null;

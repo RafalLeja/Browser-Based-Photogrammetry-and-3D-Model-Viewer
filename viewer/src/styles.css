@@ -3754,3 +3754,28 @@ g[data-hover] path {
   z-index: 3;
   background: inherit;
 }
+
+/* ---------- Measuring tools ---------- */
+
+.measure-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.measure-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.measure-details dt {
+  color: var(--text-2);
+}
+
+.measure-details dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

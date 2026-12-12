@@ -66,6 +66,7 @@ export function formatAngle(degrees: number): string {
   return Number.isFinite(degrees) ? `${degrees.toFixed(1)}°` : '–';
 }
 
+/** What kind of number a value is, so it is written in the right unit. */
 export type Quantity = 'length' | 'area' | 'volume' | 'angle';
 
 /** A value in model units (or degrees) written in real units. */

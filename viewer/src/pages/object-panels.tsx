@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import { LENGTH_UNITS, formatQuantity, parseLength, scaleFromKnownLength } from '../index';
-import type { LengthUnit, Measurement, ModelInfo, RenderMode, RendererBackend, Units, Vec3 } from '../index';
+import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, scaleFromKnownLength } from '../index';
+import type { LengthUnit, MeasureKind, Measurement, ModelInfo, RenderMode, RendererBackend, Units, Vec3 } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -517,30 +517,68 @@ export function NotesPanel(props: {
 
 // ---------- Measure ----------
 
+export type MeasureExport = 'csv' | 'geojson' | 'dxf';
+
+const KIND_ICONS: Record<MeasureKind, IconName> = {
+  distance: 'ruler',
+  path: 'trend',
+  height: 'chart',
+  angle: 'aperture',
+  area: 'grid',
+  circle: 'sphere',
+  point: 'pin',
+  azimuth: 'compass',
+};
+
 export function MeasurePanel(props: {
   measurements: Measurement[];
   active: boolean;
+  kind: MeasureKind;
+  /** Points of the measurement in progress. */
+  progress: number;
+  labels: boolean;
   units: Units;
   /** The model's bounding box in model units, for setting the real size from its height. */
   size: Vec3 | null;
+  onKind: (kind: MeasureKind) => void;
   onUnit: (unit: LengthUnit) => void;
+  onLabels: (show: boolean) => void;
   /** Curators only: saves metres per model unit, or null to forget the real size. */
   onScale?: (scale: number | null) => Promise<void>;
   onStart: () => void;
+  onFinish: () => void;
   onUndo: () => void;
   onClear: () => void;
+  onFocus: (id: string) => void;
+  onRemove: (id: string) => void;
+  onExport: (format: MeasureExport) => void;
 }) {
-  const { measurements, units } = props;
+  const { measurements, units, kind, progress } = props;
   const latest = measurements.at(-1);
-  const length = (value: number) => formatQuantity(value, 'length', units);
+  const tool = MEASURE_KINDS.find((k) => k.value === kind) ?? MEASURE_KINDS[0];
+  const byHand = !Number.isFinite(POINTS_NEEDED[kind]);
+  const label = (m: Measurement) => (m.kind === 'path' ? formatResult(m.results[0], units) : measurementLabel(m, units));
   return (
     <>
+      <div className="mode-grid" role="group" aria-label="What to measure">
+        {MEASURE_KINDS.map((k) => (
+          <button key={k.value} type="button" className="mode" aria-pressed={kind === k.value} title={k.hint} onClick={() => props.onKind(k.value)}>
+            <Icon name={KIND_ICONS[k.value]} />
+            {k.label}
+          </button>
+        ))}
+      </div>
       <div className="row row-between">
         <button type="button" className="btn btn-sm" onClick={props.onStart} aria-pressed={props.active}>
           <Icon name="ruler" /> {props.active ? 'Measuring…' : 'Start measuring'}
         </button>
         <div className="row">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onUndo} disabled={!measurements.length && !props.active}>
+          {byHand && props.active ? (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={props.onFinish} disabled={progress < MIN_POINTS[kind]}>
+              <Icon name="check" /> Finish
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onUndo} disabled={!measurements.length && !progress}>
             <Icon name="undo" /> Undo
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={props.onClear} disabled={!measurements.length}>
@@ -549,7 +587,7 @@ export function MeasurePanel(props: {
         </div>
       </div>
       <p className="muted" style={{ fontSize: 14 }}>
-        Click two points on the surface. Each pair adds a distance; Escape stops the ruler.
+        {tool.hint} {progress ? `${progress} ${progress === 1 ? 'point' : 'points'} so far. ` : ''}Escape stops.
       </p>
       <div className="segmented" role="group" aria-label="Length unit">
         {LENGTH_UNITS.map((u) => (
@@ -565,17 +603,55 @@ export function MeasurePanel(props: {
         </Notice>
       ) : null}
       <div aria-live="polite" className="visually-hidden">
-        {latest ? `Measured ${length(latest.distance)}` : ''}
+        {latest ? `Measured ${label(latest)}` : ''}
       </div>
       <ol className="list">
         {measurements.map((m, index) => (
-          <li key={m.id} className="list-item" style={{ alignItems: 'center' }}>
+          <li key={m.id} className="list-item">
             <span className="num">{index + 1}</span>
-            <span className="measure-value">{length(m.distance)}</span>
-            <span />
+            <div className="measure-body">
+              <span className="muted small">{MEASURE_KINDS.find((k) => k.value === m.kind)?.label}</span>
+              <span className="measure-value">{label(m)}</span>
+              {m.results.length > 1 ? (
+                <dl className="measure-details">
+                  {m.results.slice(1).map((r) => (
+                    <div key={r.name}>
+                      <dt>{r.name}</dt>
+                      <dd>{formatResult(r, units)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </div>
+            <div className="row">
+              <button type="button" className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Show measurement ${index + 1}`} title="Show" onClick={() => props.onFocus(m.id)}>
+                <Icon name="search" />
+              </button>
+              <button type="button" className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Delete measurement ${index + 1}`} title="Delete" onClick={() => props.onRemove(m.id)}>
+                <Icon name="trash" />
+              </button>
+            </div>
           </li>
         ))}
       </ol>
+      <label className="switch">
+        <input type="checkbox" checked={props.labels} onChange={(event) => props.onLabels(event.target.checked)} />
+        Show labels on the model
+      </label>
+      {measurements.length ? (
+        <div className="row" role="group" aria-label="Save the measurements">
+          <span className="muted small">Save as</span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('csv')} title="A table for spreadsheets">
+            <Icon name="download" /> CSV
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('geojson')} title="Points, lines and areas for GIS programs">
+            GeoJSON
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('dxf')} title="A drawing for CAD programs">
+            DXF
+          </button>
+        </div>
+      ) : null}
       {props.onScale ? <RealSizeForm measurements={measurements} units={units} size={props.size} onScale={props.onScale} /> : null}
     </>
   );
@@ -587,7 +663,7 @@ export function MeasurePanel(props: {
  */
 function RealSizeForm(props: { measurements: Measurement[]; units: Units; size: Vec3 | null; onScale: (scale: number | null) => Promise<void> }) {
   const { measurements, units, size } = props;
-  const latest = measurements.at(-1);
+  const latest = measurements.filter((m) => m.results[0]?.quantity === 'length').at(-1);
   const [source, setSource] = useState('');
   const [real, setReal] = useState('');
   const [error, setError] = useState('');
@@ -610,7 +686,7 @@ function RealSizeForm(props: { measurements: Measurement[]; units: Units; size: 
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const modelLength = chosen === 'height' ? size?.[1] : measurements.find((m) => m.id === chosen)?.distance;
+    const modelLength = chosen === 'height' ? size?.[1] : measurements.find((m) => m.id === chosen)?.results[0]?.value;
     const metres = parseLength(real);
     const scale = modelLength === undefined || metres === null ? null : scaleFromKnownLength(modelLength, metres);
     if (scale === null) {
@@ -630,11 +706,13 @@ function RealSizeForm(props: { measurements: Measurement[]; units: Units; size: 
         <div className="field">
           <label htmlFor="real-size-from">Known length</label>
           <select id="real-size-from" className="select" value={chosen} onChange={(event) => setSource(event.target.value)} disabled={!measurements.length && !size}>
-            {measurements.map((m, index) => (
-              <option key={m.id} value={m.id}>
-                Measurement {index + 1} ({length(m.distance)})
-              </option>
-            ))}
+            {measurements.map((m, index) =>
+              m.results[0]?.quantity === 'length' ? (
+                <option key={m.id} value={m.id}>
+                  Measurement {index + 1} ({length(m.results[0].value)})
+                </option>
+              ) : null,
+            )}
             {size ? <option value="height">The object's height ({length(size[1])})</option> : null}
           </select>
         </div>

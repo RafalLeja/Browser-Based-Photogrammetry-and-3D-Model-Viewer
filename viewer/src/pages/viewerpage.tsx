@@ -5,7 +5,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import type { EnvironmentOptions, LengthUnit, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
+import { MEASURE_KINDS, measurementsToCsv, measurementsToDxf, measurementsToGeoJson } from '../index';
+import type { EnvironmentOptions, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
 import type { SplatControls } from '../components/splat-stage';
@@ -23,6 +24,7 @@ import {
   RENDER_MODES,
   type DraftPin,
   type ExportFormat,
+  type MeasureExport,
   type NoteFilter,
 } from './object-panels';
 
@@ -125,6 +127,9 @@ export function ViewerPage() {
   const [tool, setToolState] = useState<Tool>('orbit');
   const [measurements, setMeasurements] = useState<Measurement[]>([]);
   const [lengthUnit, setLengthUnit] = useState<LengthUnit>(storedUnit);
+  const [measureKind, setMeasureKind] = useState<MeasureKind>('distance');
+  const [measureProgress, setMeasureProgress] = useState(0);
+  const [measureLabels, setMeasureLabels] = useState(true);
   const [activePin, setActivePin] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftPin | null>(null);
   const [noteFilter, setNoteFilter] = useState<NoteFilter>('all');
@@ -158,6 +163,7 @@ export function ViewerPage() {
     if (!viewer) return;
     const offs = [
       viewer.on('measurements-change', ({ measurements: list }) => setMeasurements(list)),
+      viewer.on('measure-progress', ({ points }) => setMeasureProgress(points)),
       viewer.on('tool-change', ({ tool: next }) => setToolState(next)),
       viewer.on('pin-click', ({ id: pinId }) => {
         if (pinId === 'draft') return;
@@ -368,6 +374,25 @@ export function ViewerPage() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
+  useEffect(() => {
+    viewer?.setMeasureKind(measureKind);
+  }, [viewer, measureKind]);
+  useEffect(() => {
+    viewer?.setMeasurementLabels(measureLabels);
+  }, [viewer, measureLabels]);
+
+  /** Saves the measurements as a file, in metres when the real size is known. */
+  function exportMeasurements(format: MeasureExport) {
+    const units: Units = { scale: object.data?.unit_scale ?? null, unit: lengthUnit };
+    const [text, type] =
+      format === 'csv'
+        ? [measurementsToCsv(measurements, units), 'text/csv']
+        : format === 'dxf'
+          ? [measurementsToDxf(measurements, units), 'image/vnd.dxf']
+          : [measurementsToGeoJson(measurements, units), 'application/geo+json'];
+    save(new Blob([text], { type }), format);
+  }
+
   /** Saves metres per model unit, with the overall dimensions it gives; null forgets both. */
   async function saveScale(scale: number | null) {
     const size = info?.size;
@@ -482,7 +507,7 @@ export function ViewerPage() {
   const data = object.data;
   const units: Units = { scale: data?.unit_scale ?? null, unit: lengthUnit };
   const hint =
-    tool === 'measure' ? 'Click two points on the model · Esc to stop' : tool === 'annotate' ? 'Click the surface to place a note · Esc to stop' : null;
+    tool === 'measure' ? `${MEASURE_KINDS.find((k) => k.value === measureKind)?.hint ?? ''} · Esc to stop` : tool === 'annotate' ? 'Click the surface to place a note · Esc to stop' : null;
   const cite = data ? citation(data, `${location.origin}/objects/${data.id}`) : null;
 
   return (
@@ -711,7 +736,19 @@ export function ViewerPage() {
             <MeasurePanel
               measurements={measurements}
               active={tool === 'measure'}
+              kind={measureKind}
+              progress={measureProgress}
+              labels={measureLabels}
               units={units}
+              onKind={(next) => {
+                setMeasureKind(next);
+                setTool('measure');
+              }}
+              onLabels={setMeasureLabels}
+              onFinish={() => viewer?.finishMeasurement()}
+              onFocus={(mid) => viewer?.focusMeasurement(mid)}
+              onRemove={(mid) => viewer?.removeMeasurement(mid)}
+              onExport={exportMeasurements}
               size={info?.size ?? null}
               onUnit={(unit) => {
                 setLengthUnit(unit);

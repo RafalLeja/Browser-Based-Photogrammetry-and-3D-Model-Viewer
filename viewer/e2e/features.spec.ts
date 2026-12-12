@@ -84,6 +84,50 @@ test('a curator sets the real size from one known length, and lengths read in re
   await expect(page.getByText('This scan has no real size yet')).toBeVisible();
 });
 
+test('the measuring tools: path, angle, area, circle, point and bearing, saved as CSV', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  await page.getByRole('tab', { name: 'Measure' }).click();
+  const box = (await page.locator('.stage canvas').boundingBox())!;
+  const click = (dx: number, dy: number) => page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+  const tool = (name: string) => page.getByRole('group', { name: 'What to measure' }).getByRole('button', { name, exact: true }).click();
+
+  await tool('Path');
+  await click(-50, -30);
+  await click(0, 10);
+  await click(50, -20);
+  await expect(page.getByText('3 points so far.')).toBeVisible();
+  await page.keyboard.press('Enter');
+  await tool('Angle');
+  for (const [dx, dy] of [[-50, 0], [0, 30], [50, 0]]) await click(dx, dy);
+  await tool('Area');
+  for (const [dx, dy] of [[-40, -30], [40, -30], [30, 30], [-30, 30]]) await click(dx, dy);
+  await page.getByRole('button', { name: 'Finish' }).click();
+  await tool('Circle');
+  for (const [dx, dy] of [[-45, 0], [0, -35], [45, 5]]) await click(dx, dy);
+  await tool('Point');
+  await click(0, 0);
+  await tool('Bearing');
+  await click(-30, 20);
+  await click(30, -20);
+
+  const values = page.locator('.measure-value');
+  await expect(values).toHaveCount(6);
+  await expect(values.nth(1)).toHaveText(/°$/);
+  await expect(values.nth(2)).toHaveText(/(m|units)²$/); // the sample has no real size
+  await expect(values.nth(3)).toHaveText(/^r /);
+  await expect(values.nth(5)).toHaveText(/° (N|NE|E|SE|S|SW|W|NW)$/);
+  await expect(page.locator('.measure-details').first()).toContainText('Segment 2');
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'CSV' }).click();
+  expect((await download).suggestedFilename()).toBe('damaged-helmet.csv');
+  await page.getByLabel('Show labels on the model').uncheck();
+  await expect(page.locator('.vw-measure-label:not([hidden])')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Delete measurement 6' }).click();
+  await expect(values).toHaveCount(5);
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);

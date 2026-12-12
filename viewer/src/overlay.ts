@@ -23,8 +23,14 @@ export interface MeasureView {
   b: ScreenPoint;
   label: string;
   pending?: boolean;
-  /** 'dimension' for the bounding-box edges, drawn lighter than a measurement. */
-  kind?: 'dimension';
+  /** 'dimension' for the bounding-box edges and 'guide' for construction lines, both drawn lighter. */
+  kind?: 'dimension' | 'guide';
+  /** Draw the line from a to b. Default true. */
+  line?: boolean;
+  /** Draw dots at a and b. Default true. */
+  dots?: boolean;
+  /** Centre the label on its point instead of above it. */
+  center?: boolean;
 }
 
 const STYLE_ID = 'vw-default-styles';
@@ -44,6 +50,8 @@ const DEFAULT_CSS = `
 :where(.vw-measure[data-kind=dimension]){stroke-width:1.5;stroke-dasharray:2 4;opacity:.85}
 :where(.vw-dot[data-kind=dimension]){width:6px;height:6px;margin:-3px 0 0 -3px}
 :where(.vw-measure-label[data-kind=dimension]){transform:translate(-50%,-50%);background:rgba(255,255,255,.9);color:#1d1d1f}
+:where(.vw-measure[data-kind=guide]){stroke-width:1.5;stroke-dasharray:4 4;opacity:.7}
+:where(.vw-measure-label[data-center]){transform:translate(-50%,-50%)}
 `;
 
 function ensureStyles(): void {
@@ -147,14 +155,16 @@ export class Overlay {
       elements.line.setAttribute('y1', String(measure.a.y));
       elements.line.setAttribute('x2', String(measure.b.x));
       elements.line.setAttribute('y2', String(measure.b.y));
-      elements.line.style.display = visible ? '' : 'none';
+      elements.line.style.display = visible && measure.line !== false ? '' : 'none';
       elements.line.toggleAttribute('data-pending', measure.pending === true);
       for (const element of [elements.line, elements.a, elements.b, elements.label]) {
         if (measure.kind) element.setAttribute('data-kind', measure.kind);
         else element.removeAttribute('data-kind');
       }
-      place(elements.a, measure.a);
-      place(elements.b, measure.b);
+      const dots = measure.dots !== false;
+      place(elements.a, { ...measure.a, visible: dots && measure.a.visible });
+      place(elements.b, { ...measure.b, visible: dots && measure.b.visible && (measure.a.x !== measure.b.x || measure.a.y !== measure.b.y) });
+      elements.label.toggleAttribute('data-center', measure.center === true);
       if (elements.label.textContent !== measure.label) elements.label.textContent = measure.label;
       place(elements.label, {
         x: (measure.a.x + measure.b.x) / 2,

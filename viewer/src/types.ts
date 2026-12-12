@@ -4,9 +4,9 @@
  * a unit scale of 1; a photogrammetry scan gets its scale once its real size is known.
  * No Three.js types appear here on purpose: the frontend must not depend on three.
  */
-import type { Units } from './units';
+import type { Quantity, Units } from './units';
 
-export type { LengthUnit, Units } from './units';
+export type { LengthUnit, Quantity, Units } from './units';
 
 export type Vec3 = [number, number, number];
 
@@ -41,18 +41,48 @@ export interface ViewerOptions {
 /**
  * What a click on the model does:
  * - 'orbit': nothing, dragging turns the camera (the default),
- * - 'measure': two clicks measure a distance,
+ * - 'measure': clicks measure what `setMeasureKind` chose (a distance by default),
  * - 'annotate': a click reports the surface point as a 'pin-place' event.
  */
 export type Tool = 'orbit' | 'measure' | 'annotate';
 
+/**
+ * What the measure tool measures:
+ * - 'distance': two points, the straight line between them,
+ * - 'path': points along a line (finished with Enter or a double-click), each segment and the total,
+ * - 'height': two points, the vertical difference,
+ * - 'angle': three points, the angle at the middle one,
+ * - 'area': the points around a surface (finished with Enter or a double-click),
+ * - 'circle': three points on a rim, its centre, radius and circumference,
+ * - 'point': one point, its position,
+ * - 'azimuth': two points, the bearing from the first to the second, clockwise from north (-Z).
+ */
+export type MeasureKind = 'distance' | 'path' | 'height' | 'angle' | 'area' | 'circle' | 'point' | 'azimuth';
+
+/** One number a measurement gives, in model units (lengths, areas) or degrees (angles). */
+export interface MeasureResult {
+  name: string;
+  value: number;
+  quantity: Quantity;
+}
+
 export interface Measurement {
   id: string;
-  /** End points on the surface, in model space (metres when the model is true to scale). */
+  kind: MeasureKind;
+  /** The clicked points on the surface, in model space. */
+  points: Vec3[];
+  /** The same points in the world frame: Y up, -Z north. Heights and bearings use this frame. */
+  world: Vec3[];
+  /** A circle's centre, in the world frame. */
+  center?: Vec3;
+  /** First and last point, in model space. */
   start: Vec3;
   end: Vec3;
-  /** Straight-line distance between start and end, in model units. */
+  /** Length of the line through the points, in model units. */
   distance: number;
+  /** The main result (the first of `results`). */
+  value: number;
+  results: MeasureResult[];
 }
 
 /** A camera placement: where it is and what it looks at, in world space. */
@@ -226,6 +256,8 @@ export interface ViewerEvents {
   error: { code: ViewerErrorCode; message: string; httpStatus?: number; cause?: unknown };
   /** A measurement was completed. */
   measure: Measurement;
+  /** A point was added to, or removed from, the measurement in progress. */
+  'measure-progress': { kind: MeasureKind; points: number };
   /** The list of measurements changed (added, undone or cleared). */
   'measurements-change': { measurements: Measurement[] };
   /** The active tool changed, for example after Escape. */
@@ -268,10 +300,20 @@ export interface Viewer {
   /** Choose what a click on the model does. Escape returns to 'orbit'. */
   setTool(tool: Tool): void;
   readonly tool: Tool;
+  /** Choose what the measure tool measures. A measurement in progress is dropped. */
+  setMeasureKind(kind: MeasureKind): void;
+  readonly measureKind: MeasureKind;
+  /** Finish a path or an area with the points clicked so far (Enter or a double-click does too). */
+  finishMeasurement(): void;
   getMeasurements(): Measurement[];
-  /** Remove the newest measurement (or the half-finished one). */
+  /** Remove the newest point of the measurement in progress, or else the newest measurement. */
   undoMeasurement(): void;
+  removeMeasurement(id: string): void;
   clearMeasurements(): void;
+  /** Fly the camera to a measurement. */
+  focusMeasurement(id: string, options?: { animate?: boolean }): void;
+  /** Show or hide the measurement labels on the model; the lines stay. */
+  setMeasurementLabels(show: boolean): void;
   /** Replace all pins. Pins are drawn as numbered labels in list order. */
   setPins(pins: Pin[]): void;
   addPin(pin: Pin): void;
