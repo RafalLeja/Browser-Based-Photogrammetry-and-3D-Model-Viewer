@@ -119,9 +119,16 @@ class PhotogrammetryModel:
         self.image_dir = self.output_dir / "images"
 
     def extract_features(self):
+        options = pycolmap.FeatureExtractionOptions()
+
+        options.max_image_size = 2000
+        options.sift.first_octave = 0
+        options.sift.num_octaves = 3
+
         pycolmap.extract_features(
             database_path=self.database_path,
             image_path=self.image_dir,
+            extraction_options=options,
             device=self.device,
         )
 
@@ -147,16 +154,24 @@ class PhotogrammetryModel:
         reconstruction.write(self.sparse_dir)
 
     def undistort_images(self):
+        options = pycolmap.UndistortCameraOptions()
+
+        options.max_image_size = 2000
+
         pycolmap.undistort_images(
             output_path=self.dense_dir,
             input_path=self.sparse_dir,
             image_path=self.image_dir,
+            undistort_options=options,
+            num_patch_match_src_images=12,
+            jpeg_quality=95,
         )
 
     def patch_match(self):
         options = pycolmap.PatchMatchOptions()
 
         options.max_image_size = 1200
+        options.num_iterations = 3
         options.geom_consistency = True
         options.gpu_index = "0"
 
@@ -178,9 +193,9 @@ class PhotogrammetryModel:
     def poisson_meshing(self):
         options = pycolmap.PoissonMeshingOptions()
 
-        options.depth = 13
+        options.depth = 10
         options.point_weight = 1.0
-        options.trim = 10.0
+        options.trim = 7.0
         options.color = True
 
         pycolmap.poisson_meshing(
@@ -191,7 +206,8 @@ class PhotogrammetryModel:
 
     def simplify_mesh(self):
         options = pycolmap.MeshSimplificationOptions()
-        options.target_face_ratio = 0.08
+        options.target_face_ratio = 0.3
+        options.interpolate_colors = False
 
         pycolmap.simplify_mesh(self.meshed_ply_path, self.simplified_mesh_path, options=options)
 
@@ -207,6 +223,8 @@ class PhotogrammetryModel:
                 str(self.textured_dir),
                 "--workspace_path",
                 str(self.dense_dir),
+                "--MeshTextureMapping.texture_scale_factor",
+                "0.5",
             ],
             check=True,
         )
