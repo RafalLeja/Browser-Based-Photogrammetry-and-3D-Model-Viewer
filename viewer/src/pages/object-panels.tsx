@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
 import { DEFAULT_LIGHT, RAKING_LIGHT, type LightState } from '../lib/light';
-import { LICENSES, NOTE_CATEGORIES, RECORD_FIELDS, SEVERITIES, categoryLabel, severityLabel } from '../lib/museum';
+import { LICENSES, NOTE_CATEGORIES, RECORD_FIELDS, SEVERITIES, categoryLabel, citation, identifierUrl, parseCoordinates, reuseGrade, severityLabel } from '../lib/museum';
 
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
@@ -39,9 +39,12 @@ export function OverviewPanel(props: {
   onExport: (format: ExportFormat) => void;
 }) {
   const { object, info, curator } = props;
-  const record = RECORD_FIELDS.filter((field) => object.record[field.key]);
+  const record = RECORD_FIELDS.filter((field) => !field.group && object.record[field.key]);
+  const scan = RECORD_FIELDS.filter((field) => field.group === 'scan' && object.record[field.key]);
   const license = object.license ? LICENSES[object.license] : null;
   const canDownload = object.downloadable || curator;
+  const [downloading, setDownloading] = useState(false);
+  const reuse = reuseGrade(object);
 
   return (
     <>
@@ -107,22 +110,61 @@ export function OverviewPanel(props: {
               <Icon name="quote" /> Cite
             </button>
             {canDownload && object.model_url ? (
-              <>
-                <a className="btn btn-sm btn-ghost" href={`/api/v1/objects/${object.id}/download`} download>
-                  <Icon name="download" /> {object.model_format === 'ply' ? 'PLY' : 'GLB'}
-                </a>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('stl')} disabled={!info || props.exporting !== null}>
-                  <Icon name="cube" /> {props.exporting === 'stl' ? 'Preparing…' : 'STL for 3D printing'}
-                </button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('obj')} disabled={!info || props.exporting !== null}>
-                  {props.exporting === 'obj' ? 'Preparing…' : 'OBJ'}
-                </button>
-              </>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setDownloading(true)}>
+                <Icon name="download" /> Download…
+              </button>
             ) : null}
           </div>
           {canDownload && !object.downloadable ? <p className="muted small">Only curators see downloads until the object has an open licence.</p> : null}
         </div>
       </Section>
+
+      <Section
+        title="About the scan"
+        action={
+          curator ? (
+            <button type="button" className="link-button" onClick={props.onEdit}>
+              {scan.length ? 'Edit' : 'Add'}
+            </button>
+          ) : undefined
+        }
+      >
+        {scan.length ? (
+          <dl className="record">
+            {scan.map((field) => (
+              <div key={field.key}>
+                <dt>{field.label}</dt>
+                <dd>
+                  <RecordValue field={field.key} value={object.record[field.key]!} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {object.capture ? (
+          <dl className="record">
+            <div>
+              <dt>Cameras</dt>
+              <dd>{object.capture.devices.map((d) => `${d.name} (${d.photos} ${d.photos === 1 ? 'photo' : 'photos'})`).join(', ') || 'Not recorded'}</dd>
+            </div>
+            {object.capture.first ? (
+              <div>
+                <dt>Photographed</dt>
+                <dd>{captureDates(object.capture.first, object.capture.last ?? object.capture.first)}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null}
+        <div className="reuse" title="How ready the scan is for others to reuse">
+          <span className={`reuse-grade reuse-${reuse.grade.toLowerCase()}`} aria-hidden="true">
+            {reuse.grade}
+          </span>
+          <p className="small">
+            <strong>Reuse grade {reuse.grade}.</strong> {reuse.missing.length ? `Missing: ${reuse.missing.join(', ')}.` : 'Licence, size, identifier and record are all in place.'}
+          </p>
+        </div>
+      </Section>
+      <DownloadDialog object={object} info={info} open={downloading} exporting={props.exporting} onClose={() => setDownloading(false)} onExport={props.onExport} />
 
       <dl className="facts">
         <div className="fact">
@@ -183,6 +225,157 @@ export function OverviewPanel(props: {
   );
 }
 
+/** A record value, with identifiers and places as links. */
+function RecordValue({ field, value }: { field: string; value: string }) {
+  if (field === 'identifier') {
+    const url = identifierUrl(value);
+    return url ? (
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {value}
+      </a>
+    ) : (
+      <>{value}</>
+    );
+  }
+  const place = field === 'coordinates' ? parseCoordinates(value) : null;
+  if (place) {
+    const [lat, lon] = place;
+    // A link, not an embedded map: the page asks no map server for tiles until someone follows it.
+    return (
+      <a href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=17/${lat}/${lon}`} target="_blank" rel="noopener noreferrer">
+        {value} (map)
+      </a>
+    );
+  }
+  return <span style={{ whiteSpace: 'pre-wrap' }}>{value}</span>;
+}
+
+/** "20 November 2026", or "20 – 21 November 2026" across days. */
+function captureDates(first: string, last: string): string {
+  const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  return first.slice(0, 10) === last.slice(0, 10) ? day(first) : `${day(first)} – ${day(last)}`;
+}
+
+/**
+ * Downloads, after the visitor agrees to the licence and to cite the source, as open heritage
+ * archives ask. The original file comes from the server; STL and OBJ are made in the browser.
+ */
+function DownloadDialog(props: {
+  object: CollectionObject;
+  info: ModelInfo | null;
+  open: boolean;
+  exporting: ExportFormat | null;
+  onClose: () => void;
+  onExport: (format: ExportFormat) => void;
+}) {
+  const { object, info } = props;
+  const [agreed, setAgreed] = useState(false);
+  const license = object.license ? LICENSES[object.license] : null;
+  const cite = citation(object, `${location.origin}/objects/${object.id}`).text;
+  const off = !agreed;
+  return (
+    <Dialog open={props.open} onClose={props.onClose} label="Download">
+      <h2>Download</h2>
+      <p className="muted">
+        {license ? (
+          <>
+            Licence:{' '}
+            {license.url ? (
+              <a href={license.url} target="_blank" rel="noopener noreferrer license">
+                {license.label}
+              </a>
+            ) : (
+              license.label
+            )}
+            .{' '}
+          </>
+        ) : (
+          'No licence stated: ask the museum before you reuse it. '
+        )}
+        Cite it as:
+      </p>
+      <blockquote className="code-box">{cite}</blockquote>
+      <label className="switch">
+        <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />I will follow the licence and cite the source as above
+      </label>
+      <table className="download-table">
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Size</th>
+            <th scope="col">For</th>
+            <th scope="col">
+              <span className="visually-hidden">Download</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>{object.model_format === 'ply' ? 'PLY, as reconstructed' : 'glTF binary (GLB), as published'}</td>
+            <td>{formatBytes(object.file_size)}</td>
+            <td>Viewers, Blender, game engines</td>
+            <td>
+              {off ? (
+                <button type="button" className="btn btn-sm" disabled>
+                  {object.model_format === 'ply' ? 'PLY' : 'GLB'}
+                </button>
+              ) : (
+                <a className="btn btn-sm" href={`/api/v1/objects/${object.id}/download`} download>
+                  {object.model_format === 'ply' ? 'PLY' : 'GLB'}
+                </a>
+              )}
+            </td>
+          </tr>
+          <tr>
+            <td>STL, in millimetres when the real size is known</td>
+            <td>Made now</td>
+            <td>3D printing</td>
+            <td>
+              <button type="button" className="btn btn-sm" onClick={() => props.onExport('stl')} disabled={off || !info || props.exporting !== null}>
+                {props.exporting === 'stl' ? 'Preparing…' : 'STL'}
+              </button>
+            </td>
+          </tr>
+          <tr>
+            <td>OBJ, in metres when the real size is known</td>
+            <td>Made now</td>
+            <td>CAD and modelling programs</td>
+            <td>
+              <button type="button" className="btn btn-sm" onClick={() => props.onExport('obj')} disabled={off || !info || props.exporting !== null}>
+                {props.exporting === 'obj' ? 'Preparing…' : 'OBJ'}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="dialog-actions">
+        <button type="button" className="btn btn-ghost" onClick={props.onClose}>
+          Done
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The inputs of one group of record fields: the object's, or the scan's. */
+function RecordInputs({ object, scan }: { object: CollectionObject; scan: boolean }) {
+  return (
+    <div className="field-grid">
+      {RECORD_FIELDS.filter((field) => (field.group === 'scan') === scan).map((field) => (
+        <div key={field.key} className={`field ${field.multiline ? 'field-wide' : ''}`}>
+          <label htmlFor={`record-${field.key}`}>{field.label}</label>
+          {field.multiline ? (
+            <textarea id={`record-${field.key}`} name={`record-${field.key}`} className="textarea" rows={3} maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
+          ) : (
+            <input id={`record-${field.key}`} name={`record-${field.key}`} className="input" maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
+          )}
+          {field.hint ? <span className="hint">{field.hint}</span> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Edits the title, the museum record, the licence and the text description in one dialog. */
 export function EditObjectDialog(props: { object: CollectionObject; open: boolean; onClose: () => void; onSave: (patch: ObjectPatch) => Promise<void> }) {
   const { object } = props;
@@ -238,19 +431,11 @@ export function EditObjectDialog(props: { object: CollectionObject; open: boolea
         </fieldset>
         <fieldset>
           <legend>Museum record</legend>
-          <div className="field-grid">
-            {RECORD_FIELDS.map((field) => (
-              <div key={field.key} className={`field ${field.multiline ? 'field-wide' : ''}`}>
-                <label htmlFor={`record-${field.key}`}>{field.label}</label>
-                {field.multiline ? (
-                  <textarea id={`record-${field.key}`} name={`record-${field.key}`} className="textarea" rows={3} maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
-                ) : (
-                  <input id={`record-${field.key}`} name={`record-${field.key}`} className="input" maxLength={field.max} defaultValue={object.record[field.key] ?? ''} />
-                )}
-                {field.hint ? <span className="hint">{field.hint}</span> : null}
-              </div>
-            ))}
-          </div>
+          <RecordInputs object={object} scan={false} />
+        </fieldset>
+        <fieldset>
+          <legend>About the scan</legend>
+          <RecordInputs object={object} scan />
         </fieldset>
         <fieldset>
           <legend>Rights and access</legend>

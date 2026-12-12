@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { Annotation } from '../src/api.ts';
 import { fuzzyMatch, niceTicks } from '../src/lib/format.ts';
 import { nextPhase } from '../src/lib/kiosk.ts';
-import { citation, licenseBadge, reportOrder } from '../src/lib/museum.ts';
+import { citation, identifierUrl, licenseBadge, parseCoordinates, reportOrder, reuseGrade } from '../src/lib/museum.ts';
 import {
   assessPhotos,
   differenceHash,
@@ -110,6 +110,34 @@ test('a citation leaves out what the record does not have', () => {
   const bare = citation({ ...object, record: {} }, 'u', new Date('2026-01-01'));
   assert.equal(bare.text, '“Amphora”. 3D model, Vitrine. u (accessed 1 January 2026).');
   assert.doesNotMatch(bare.bibtex, /author/);
+});
+
+test('a persistent identifier and the scan team go into the citation', () => {
+  const object = { id: 7, title: 'Amphora', created_at: '2026-11-26T10:00:00Z', record: { identifier: 'doi:10.26301/abcd-1234', captured_by: 'Vitrine team' } };
+  const { text, bibtex } = citation(object, 'https://vitrine.example/objects/7', new Date('2026-11-26T12:00:00Z'));
+  assert.equal(text, '“Amphora”. 3D model by Vitrine team, Vitrine. https://doi.org/10.26301/abcd-1234 (accessed 26 November 2026).');
+  assert.match(bibtex, /doi = \{10.26301\/abcd-1234\}/);
+  assert.match(bibtex, /howpublished = \{\\url\{https:\/\/doi.org\/10.26301\/abcd-1234\}\}/);
+});
+
+test('identifiers become links and only real coordinates become a place', () => {
+  assert.equal(identifierUrl('10.26301/abcd-1234'), 'https://doi.org/10.26301/abcd-1234');
+  assert.equal(identifierUrl('ark:/13030/tf5p30086k'), 'https://n2t.net/ark:/13030/tf5p30086k');
+  assert.equal(identifierUrl('hdl:1839/00-0000-0000-0001'), 'https://hdl.handle.net/1839/00-0000-0000-0001');
+  assert.equal(identifierUrl('https://example.org/x'), 'https://example.org/x');
+  assert.equal(identifierUrl('inventory 12'), null);
+  assert.deepEqual(parseCoordinates('51.1079, 17.0385'), [51.1079, 17.0385]);
+  assert.deepEqual(parseCoordinates('-33.9 18.4'), [-33.9, 18.4]);
+  assert.equal(parseCoordinates('91, 0'), null);
+  assert.equal(parseCoordinates('Wrocław'), null);
+});
+
+test('the reuse grade counts what others need to reuse a scan', () => {
+  const bare = { record: {}, downloadable: false, unit_scale: null, alt_text: null };
+  assert.deepEqual(reuseGrade(bare), { grade: 'D', missing: ['an open licence', 'the real size', 'a persistent identifier', 'the object record', 'who captured it', 'a text description'] });
+  const full = { record: { identifier: '10.1/x', maker: 'M', captured_by: 'T' }, downloadable: true, unit_scale: 1, alt_text: 'A vase' };
+  assert.deepEqual(reuseGrade(full), { grade: 'A', missing: [] });
+  assert.equal(reuseGrade({ ...full, alt_text: null, unit_scale: null }).grade, 'B');
 });
 
 test('licence badges are short', () => {

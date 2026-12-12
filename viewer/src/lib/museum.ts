@@ -3,7 +3,8 @@
 import type { Annotation, CollectionObject, LicenseKey, NoteCategory, RecordField, Severity } from '../api';
 
 /** `max` is the API's limit for the field (ObjectRecord in backend/app/schemas/object.py). */
-export const RECORD_FIELDS: { key: RecordField; label: string; max: number; multiline?: boolean; hint?: string }[] = [
+/** `group`: 'object' describes the thing itself, 'scan' the 3D record of it (who, how, where, under which identifier). */
+export const RECORD_FIELDS: { key: RecordField; label: string; max: number; multiline?: boolean; hint?: string; group?: 'scan' }[] = [
   { key: 'accession_number', label: 'Accession number', max: 64, hint: 'The number in your collection register.' },
   { key: 'maker', label: 'Maker', max: 200 },
   { key: 'date', label: 'Date', max: 100, hint: 'Free text, such as “c. 1890” or “2nd century BC”.' },
@@ -11,7 +12,54 @@ export const RECORD_FIELDS: { key: RecordField; label: string; max: number; mult
   { key: 'material', label: 'Material and technique', max: 200 },
   { key: 'credit_line', label: 'Credit line', max: 300 },
   { key: 'provenance', label: 'Provenance', max: 2000, multiline: true },
+  { key: 'identifier', label: 'Persistent identifier', max: 200, hint: 'A DOI, ARK or Handle, such as 10.26301/abcd-1234.', group: 'scan' },
+  { key: 'captured_by', label: 'Captured by', max: 300, hint: 'The people or team who photographed it.', group: 'scan' },
+  { key: 'funded_by', label: 'Funded by', max: 300, group: 'scan' },
+  { key: 'partners', label: 'Partners', max: 300, group: 'scan' },
+  { key: 'rights_holder', label: 'Rights holder', max: 200, hint: 'The museum, site authority or person who holds the rights.', group: 'scan' },
+  { key: 'coordinates', label: 'Location', max: 60, hint: 'Latitude, longitude, such as 51.1079, 17.0385. Leave it empty to keep the place private.', group: 'scan' },
+  { key: 'scan_notes', label: 'Notes on the scan', max: 2000, multiline: true, hint: 'How it was captured and how accurate it is.', group: 'scan' },
 ];
+
+/** A link for a persistent identifier: a DOI, ARK, Handle or web address; null for anything else. */
+export function identifierUrl(identifier: string): string | null {
+  const id = identifier.trim();
+  if (/^https?:\/\//i.test(id)) return id;
+  const doi = id.replace(/^doi:\s*/i, '');
+  if (/^10\.\d{4,9}\/\S+$/.test(doi)) return `https://doi.org/${doi}`;
+  if (/^ark:\/?\d+\/\S+$/i.test(id)) return `https://n2t.net/${id}`;
+  if (/^hdl:\s*\S+\/\S+$/i.test(id)) return `https://hdl.handle.net/${id.replace(/^hdl:\s*/i, '')}`;
+  return null;
+}
+
+/** "51.1079, 17.0385" as latitude and longitude; null unless both are numbers in range. */
+export function parseCoordinates(text: string): [number, number] | null {
+  const parts = text.split(/[,;\s]+/).filter(Boolean).map(Number);
+  if (parts.length !== 2 || !parts.every(Number.isFinite)) return null;
+  const [lat, lon] = parts;
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
+}
+
+type Reusable = Pick<CollectionObject, 'record' | 'downloadable' | 'unit_scale' | 'alt_text'>;
+
+/**
+ * How ready a scan is for others to reuse, A (ready) to D, after the reuse score of open heritage
+ * archives: what can be checked here, with what to add for a better grade.
+ */
+export function reuseGrade(object: Reusable): { grade: 'A' | 'B' | 'C' | 'D'; missing: string[] } {
+  const r = object.record;
+  const checks: [boolean, string][] = [
+    [object.downloadable, 'an open licence'],
+    [object.unit_scale !== null, 'the real size'],
+    [Boolean(r.identifier), 'a persistent identifier'],
+    [Boolean(r.maker || r.date || r.place || r.accession_number), 'the object record'],
+    [Boolean(r.captured_by || r.credit_line), 'who captured it'],
+    [Boolean(object.alt_text), 'a text description'],
+  ];
+  const missing = checks.filter(([met]) => !met).map(([, what]) => what);
+  const met = checks.length - missing.length;
+  return { grade: met === checks.length ? 'A' : met >= 4 ? 'B' : met >= 2 ? 'C' : 'D', missing };
+}
 
 export const LICENSES: Record<LicenseKey, { label: string; url: string | null; open: boolean }> = {
   cc0: { label: 'CC0 1.0 · Public domain', url: 'https://creativecommons.org/publicdomain/zero/1.0/', open: true },
@@ -56,10 +104,12 @@ type Citable = Pick<CollectionObject, 'id' | 'title' | 'record' | 'created_at'>;
  * Parts the record does not have are left out rather than guessed.
  */
 export function citation(object: Citable, url: string, accessed = new Date()): { text: string; bibtex: string } {
-  const { maker, date, accession_number: accession, credit_line: credit } = object.record;
+  const { maker, date, accession_number: accession, credit_line: credit, captured_by: capturedBy, identifier } = object.record;
   const day = accessed.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   const sentence = [maker, `“${object.title}”`, date, credit, accession].filter(Boolean).join(', ');
-  const text = `${sentence}. 3D model, Vitrine. ${url} (accessed ${day}).`;
+  const link = (identifier && identifierUrl(identifier)) || url; // a persistent identifier outlives the page address
+  const text = `${sentence}. 3D model${capturedBy ? ` by ${capturedBy}` : ''}, Vitrine. ${link} (accessed ${day}).`;
+  const doi = identifier && identifierUrl(identifier)?.match(/^https:\/\/doi\.org\/(.+)$/)?.[1];
 
   const year = date?.match(/\d{3,4}/)?.[0] ?? object.created_at.slice(0, 4);
   const escape = (value: string) => value.replace(/([{}\\&%$#_])/g, '\\$1');
@@ -67,8 +117,9 @@ export function citation(object: Citable, url: string, accessed = new Date()): {
     ['title', object.title],
     ['author', maker],
     ['year', year],
-    ['note', ['3D model', accession && `accession number ${accession}`, credit].filter(Boolean).join('; ')],
-    ['howpublished', `\\url{${url}}`],
+    ['note', ['3D model', capturedBy && `captured by ${capturedBy}`, accession && `accession number ${accession}`, credit].filter(Boolean).join('; ')],
+    ['doi', doi],
+    ['howpublished', `\\url{${link}}`],
     ['urldate', accessed.toISOString().slice(0, 10)],
   ];
   const body = fields

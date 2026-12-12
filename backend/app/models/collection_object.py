@@ -28,6 +28,8 @@ class CollectionObject(Base):
     # Metres per model unit, so the ruler reads real lengths: 1 when the pipeline scaled the model to a
     # known height, or set by a curator from a known length on it. None: the real size is not known.
     unit_scale: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The cameras and dates read from the photos' EXIF: {"photos", "devices": [{"name", "photos"}], "first", "last"}.
+    capture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     triangles: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)

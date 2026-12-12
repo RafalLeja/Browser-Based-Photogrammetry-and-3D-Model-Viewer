@@ -35,11 +35,17 @@ form `{"detail": "Readable message."}` (validation errors: `{"detail": [{"loc": 
 | PUT | `/objects/{id}/turntable` | curator | Raw PNG, JPEG or WebP body, ≤ 3 MB |
 
 Object fields: `id, title, description, tags, record, license, downloadable, alt_text, visits,
-status, model_url, model_format, splat_url, up, dimensions_mm, unit_scale, triangles, file_size, thumbnail_url, turntable_url, is_demo,
+status, model_url, model_format, splat_url, up, dimensions_mm, unit_scale, capture, triangles, file_size, thumbnail_url, turntable_url, is_demo,
 job_id, annotation_count, created_at, updated_at`.
 
 - `record`: the museum record, any of `accession_number, maker, date, place, material,
-  credit_line, provenance` (free text; empty fields are dropped; unknown fields are refused).
+  credit_line, provenance, identifier, captured_by, funded_by, partners, rights_holder,
+  coordinates, scan_notes` (free text; empty fields are dropped; unknown fields are refused).
+  `identifier` is a persistent identifier such as a DOI; `coordinates` is "latitude, longitude",
+  entered by a curator only when the place may be shown.
+- `capture`: what the photos' EXIF says, set when a model is published: `{photos, devices:
+  [{name, photos}], first, last}` (times in ISO form without a time zone), or `null` when the
+  photos carry no EXIF (frames from a video, for example). GPS positions are never read.
   Search (`q`) also looks in these fields.
 - `license`: `cc0, cc-by, cc-by-sa, cc-by-nc, cc-by-nc-nd, all-rights-reserved`, or `null` (not
   stated). `downloadable` is true for the open (Creative Commons) licences.

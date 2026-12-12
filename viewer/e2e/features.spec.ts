@@ -327,6 +327,42 @@ test('a curator records the museum record and licence, then cites and finds the 
   await expect(page.locator('.card .badge', { hasText: 'CC BY' })).toBeVisible();
 });
 
+test('the scan record links its identifier and place, grades reuse, and downloads ask for the licence first', async ({ page }) => {
+  await signIn(page);
+  const id = await publish(page.request, 'E2E scan record');
+  // The demo upload has no EXIF, so the capture summary is filled in here.
+  const capture = { photos: 3, devices: [{ name: 'Canon EOS 80D', photos: 3 }], first: '2026-11-20T09:00:00', last: '2026-11-21T10:00:00' };
+  await page.route(`**/api/v1/objects/${id}`, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), capture } });
+  });
+  await page.goto(`/objects/${id}`);
+  await waitForModel(page);
+  await expect(page.getByText('Canon EOS 80D (3 photos)')).toBeVisible();
+  await expect(page.getByText('20 November 2026 – 21 November 2026')).toBeVisible();
+  await expect(page.getByText(/^Reuse grade D\./)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Edit details' }).click();
+  await page.getByLabel('Persistent identifier').fill('10.26301/e2e-1');
+  await page.getByLabel('Captured by').fill('E2E team');
+  await page.getByLabel('Location').fill('51.1079, 17.0385');
+  await page.getByLabel('Licence').selectOption('cc-by');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('link', { name: '10.26301/e2e-1' })).toHaveAttribute('href', 'https://doi.org/10.26301/e2e-1');
+  await expect(page.getByRole('link', { name: '51.1079, 17.0385 (map)' })).toHaveAttribute('href', /openstreetmap\.org\/\?mlat=51\.1079&mlon=17\.0385/);
+  await expect(page.getByText(/^Reuse grade C\./)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Download…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Download' });
+  await expect(dialog.getByRole('button', { name: 'STL' })).toBeDisabled();
+  await expect(dialog.locator('blockquote')).toContainText('3D model by E2E team, Vitrine. https://doi.org/10.26301/e2e-1');
+  await dialog.getByLabel('I will follow the licence and cite the source as above').check();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('link', { name: 'GLB' }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.glb$/);
+});
+
 test('a damage note gets a severity, a coloured pin and a place in the condition report', async ({ page }) => {
   await signIn(page);
   const id = await publish(page.request, 'E2E condition');

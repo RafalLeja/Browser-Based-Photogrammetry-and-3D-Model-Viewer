@@ -3905,3 +3905,60 @@ g[data-hover] path {
 .stage[data-backdrop='white'] {
   background: #fff;
 }
+
+/* ---------- Record: reuse grade and downloads ---------- */
+
+.reuse {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.reuse p {
+  margin: 0;
+}
+
+.reuse-grade {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 18px;
+}
+
+.reuse-a {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.reuse-b {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.reuse-c {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.reuse-d {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.download-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.download-table th,
+.download-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: middle;
+}

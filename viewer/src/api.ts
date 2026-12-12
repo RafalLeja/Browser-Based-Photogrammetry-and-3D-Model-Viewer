@@ -12,7 +12,21 @@ export interface User {
 }
 
 export type LicenseKey = 'cc0' | 'cc-by' | 'cc-by-sa' | 'cc-by-nc' | 'cc-by-nc-nd' | 'all-rights-reserved';
-export type RecordField = 'accession_number' | 'maker' | 'date' | 'place' | 'material' | 'credit_line' | 'provenance';
+export type RecordField =
+  | 'accession_number'
+  | 'maker'
+  | 'date'
+  | 'place'
+  | 'material'
+  | 'credit_line'
+  | 'provenance'
+  | 'identifier'
+  | 'captured_by'
+  | 'funded_by'
+  | 'partners'
+  | 'rights_holder'
+  | 'coordinates'
+  | 'scan_notes';
 export type ObjectRecord = Partial<Record<RecordField, string>>;
 export type NoteCategory = 'note' | 'detail' | 'inscription' | 'damage' | 'repair';
 export type Severity = 'negligible' | 'slight' | 'moderate' | 'marked' | 'extreme';
@@ -38,6 +52,8 @@ export interface CollectionObject {
   dimensions_mm: Vec3 | null;
   /** Metres per model unit; null while the real size is not known. */
   unit_scale: number | null;
+  /** What the photos' EXIF says about the capture; null without EXIF. Times are ISO, without a time zone. */
+  capture: { photos: number; devices: { name: string; photos: number }[]; first: string | null; last: string | null } | null;
   triangles: number | null;
   file_size: number | null;
   thumbnail_url: string | null;

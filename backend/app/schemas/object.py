@@ -92,6 +92,20 @@ class CuratorIn(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
+class CaptureDevice(BaseModel):
+    name: str
+    photos: int
+
+
+class CaptureOut(BaseModel):
+    """What the photos' EXIF says: the cameras used and when, as ISO times without a time zone."""
+
+    photos: int
+    devices: list[CaptureDevice]
+    first: str | None
+    last: str | None
+
+
 class ObjectRecord(BaseModel):
     """The museum record of an object. Every field is optional free text; empty fields are dropped."""
 
@@ -104,6 +118,13 @@ class ObjectRecord(BaseModel):
     material: CleanStr | None = Field(default=None, max_length=200)
     credit_line: CleanStr | None = Field(default=None, max_length=300)
     provenance: CleanStr | None = Field(default=None, max_length=2000)
+    identifier: CleanStr | None = Field(default=None, max_length=200)
+    captured_by: CleanStr | None = Field(default=None, max_length=300)
+    funded_by: CleanStr | None = Field(default=None, max_length=300)
+    partners: CleanStr | None = Field(default=None, max_length=300)
+    rights_holder: CleanStr | None = Field(default=None, max_length=200)
+    coordinates: CleanStr | None = Field(default=None, max_length=60)
+    scan_notes: CleanStr | None = Field(default=None, max_length=2000)
 
 
 def stored_record(record: dict | None) -> dict[str, str] | None:
@@ -130,6 +151,7 @@ class ObjectOut(BaseModel):
     dimensions_mm: list[float] | None
     # Metres per model unit; null when the real size is not known yet.
     unit_scale: float | None
+    capture: CaptureOut | None
     triangles: int | None
     file_size: int | None
     thumbnail_url: str | None

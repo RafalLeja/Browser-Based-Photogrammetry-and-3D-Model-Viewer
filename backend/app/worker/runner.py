@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.config import REPO_ROOT, Settings
 from app.database.base import utcnow
 from app.models import CollectionObject, Job
+from app.services.capture import capture_summary
 from app.worker.stages import STAGE_KEYS, progress_at
 
 logger = logging.getLogger(__name__)
@@ -165,6 +166,7 @@ class JobContext:
             obj.dimensions_mm = manifest.get("dimensions_mm")
             # Scaled to the height given at upload, the model is in metres; otherwise its scale is unknown.
             obj.unit_scale = 1.0 if manifest.get("dimensions_mm") else None
+            obj.capture = capture_summary(sorted(self.input_dir.glob("*.jpg"))) if self.input_dir.is_dir() else None
             db.commit()
 
     def publish_splats(self, splat_path: str) -> None:
