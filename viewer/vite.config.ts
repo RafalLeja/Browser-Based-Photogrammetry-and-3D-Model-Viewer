@@ -2,9 +2,11 @@ import { cpSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 
+const API_TARGET = process.env.VITRINE_API ?? 'http://127.0.0.1:8000';
+
 /**
  * The dev server answers an unknown path with index.html, so the frontend's client-side routes
- * (such as /viewer) survive a page reload. For a missing model or HDR file that hides the real
+ * (such as /objects/3) survive a page reload. For a missing model or HDR file that hides the real
  * problem: the viewer would receive a web page and report "could not be read" instead of 404.
  * This answers 404 for those files, as a real static host does.
  */
@@ -39,4 +41,18 @@ function decoders(): Plugin {
 
 export default defineConfig({
   plugins: [decoders(), missingAssetsAre404()],
+  server: {
+    proxy: { '/api': { target: API_TARGET, changeOrigin: false } },
+  },
+  preview: {
+    proxy: { '/api': { target: API_TARGET, changeOrigin: false } },
+  },
+  build: {
+    chunkSizeWarningLimit: 1600, // three's WebGPU build is large by itself; it is split into its own chunk.
+    rollupOptions: {
+      output: {
+        manualChunks: (id) => (id.includes('node_modules/three') ? 'three' : id.includes('node_modules/react') ? 'react' : undefined),
+      },
+    },
+  },
 });
