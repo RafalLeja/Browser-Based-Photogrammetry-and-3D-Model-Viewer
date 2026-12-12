@@ -1,5 +1,6 @@
 """Request and response bodies. Text from users is cleaned here, at the trust boundary."""
 
+import math
 import re
 from datetime import UTC, datetime
 from typing import Annotated
@@ -18,14 +19,32 @@ def clean_text(value: str) -> str:
     return _CONTROL.sub("", value).strip()
 
 
+def _finite_vec3(value: list[float]) -> list[float]:
+    if len(value) != 3 or not all(math.isfinite(v) for v in value):
+        raise ValueError("must be three finite numbers")
+    return [float(v) for v in value]
+
+
+def _tags(value: list[str]) -> list[str]:
+    seen: list[str] = []
+    for tag in value:
+        tag = clean_text(tag).lower()[:32]
+        if tag and tag not in seen:
+            seen.append(tag)
+    return seen[:12]
+
+
 def _not_blank(value: str) -> str:
     if not value:
         raise ValueError("must not be empty")
     return value
 
 
+Vec3 = Annotated[list[float], AfterValidator(_finite_vec3)]
+CleanStr = Annotated[str, AfterValidator(clean_text)]
 # Field(min_length) runs before cleaning, so emptiness is checked again after it.
 RequiredStr = Annotated[str, AfterValidator(clean_text), AfterValidator(_not_blank)]
+Tags = Annotated[list[str], AfterValidator(_tags)]
 
 
 def iso(value: datetime | None) -> str | None:
@@ -75,6 +94,26 @@ class ObjectOut(BaseModel):
     job_id: int | None
     created_at: str
     updated_at: str
+
+
+class ObjectPage(BaseModel):
+    items: list[ObjectOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class ObjectPatch(BaseModel):
+    title: RequiredStr | None = Field(default=None, min_length=1, max_length=120)
+    description: CleanStr | None = Field(default=None, max_length=4000)
+    tags: Tags | None = None
+    up: Vec3 | None = None
+    dimensions_mm: Vec3 | None = None
+
+
+class TagCount(BaseModel):
+    tag: str
+    count: int
 
 
 class JobOut(BaseModel):

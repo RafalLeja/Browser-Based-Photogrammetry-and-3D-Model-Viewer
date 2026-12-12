@@ -40,6 +40,12 @@ def test_login_is_rate_limited(settings) -> None:  # noqa: ANN001
     assert codes == [401, 401, 401, 429]
 
 
+def test_writes_need_a_login(client: TestClient) -> None:
+    assert client.patch("/api/v1/objects/1", json={"title": "x"}).status_code == 401
+    assert client.post("/api/v1/uploads", data={"title": "x"}).status_code in (401, 422)
+    assert client.get("/api/v1/jobs").status_code == 401
+
+
 def test_rate_limiter_forgets_visitors_whose_hits_expired() -> None:
     import time
 
