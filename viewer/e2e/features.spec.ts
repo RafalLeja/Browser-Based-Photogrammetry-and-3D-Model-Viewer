@@ -336,9 +336,49 @@ test('a point cloud gets bigger points and colours by height', async ({ page, re
   await expect(page.locator('output[for="point-size"]')).toHaveText('6 px');
   await expect.poll(async () => (await canvas.screenshot()).equals(small)).toBe(false);
   const big = await canvas.screenshot();
+  await page.getByRole('button', { name: 'Round' }).click();
+  await expect(page.getByRole('button', { name: 'Round' })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await canvas.screenshot()).equals(big)).toBe(false);
   await expect(page.getByRole('button', { name: 'Clay' })).toBeDisabled();
   await page.getByRole('button', { name: 'Elevation' }).click();
   await expect.poll(async () => (await canvas.screenshot()).equals(big)).toBe(false);
+});
+
+test('helicopter flies level, and earth slides over the ground', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  const camera = () => (new URL(page.url()).searchParams.get('camera') ?? '').split(',').map(Number);
+  const canvas = page.locator('.stage canvas');
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: /^Top/ }).click(); // looking straight down
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeVisible();
+  const navigation = page.getByRole('group', { name: 'Navigation' });
+  await navigation.getByRole('button', { name: 'Helicopter' }).click();
+  await canvas.hover();
+  const above = page.url();
+  await page.keyboard.down('w');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('w');
+  await expect.poll(() => page.url()).not.toBe(above);
+  const [before, after] = [new URL(above).searchParams.get('camera')!.split(',').map(Number), camera()];
+  expect(after[1]).toBeCloseTo(before[1], 4); // the same height
+  expect(after[2]).toBeLessThan(before[2]); // northwards, the way the view faces
+
+  await navigation.getByRole('button', { name: 'Earth' }).click();
+  const box = (await canvas.boundingBox())!;
+  const drag = async () => {
+    const url = page.url();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 80, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => page.url()).not.toBe(url);
+    return camera();
+  };
+  const first = await drag();
+  const second = await drag();
+  expect(second[4]).toBeCloseTo(first[4], 4); // the target slides along the ground: same height
+  expect(Math.hypot(second[3] - first[3], second[5] - first[5])).toBeGreaterThan(0.01);
 });
 
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {

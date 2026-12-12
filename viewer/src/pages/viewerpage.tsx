@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, type Annotation, type Photo, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
 import { MEASURE_KINDS, azimuth, compassPoint, isViewState, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
-import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
+import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, PointShape, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
 import { PhotoOverlay } from '../components/photo-overlay';
@@ -97,7 +97,7 @@ const SHORTCUTS: [string, string][] = [
   ['N', 'Add a note (curators)'],
   ['S', 'Section plane on or off'],
   ['B', 'Clip box on or off'],
-  ['W A S D, Q E', 'Fly, after choosing Fly in the View panel'],
+  ['W A S D, Q E', 'Fly, after choosing Fly or Helicopter in the View panel'],
   ['D', 'Overall dimensions on or off'],
   ['1 – 5', 'Colour, clay, wireframe, normals, elevation'],
   ['R', 'Reset the view'],
@@ -184,6 +184,7 @@ export function ViewerPage() {
   const [gamepad, setGamepad] = useState(false);
   const [elevation, setElevation] = useState<[number, number]>([0, 1]);
   const [pointSize, setPointSize] = useState(1);
+  const [pointShape, setPointShape] = useState<PointShape>('square');
   const [backdrop, setBackdrop] = useState<Backdrop>(storedBackdrop);
   const pathKey = `vitrine.cameraPath.${objectId}`;
   const [cameraPath, setCameraPath] = useState<CameraPath>(() => storedPath(pathKey));
@@ -261,6 +262,10 @@ export function ViewerPage() {
   useEffect(() => {
     viewer?.setPointSize(pointSize);
   }, [viewer, info, pointSize]);
+
+  useEffect(() => {
+    viewer?.setPointShape(pointShape);
+  }, [viewer, info, pointShape]);
 
   useEffect(() => {
     try {
@@ -471,7 +476,7 @@ export function ViewerPage() {
         return;
       }
       if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4', '5'].includes(key)) return; // tools of the mesh view
-      if (camera.navigation === 'fly' && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return; // flying
+      if ((camera.navigation === 'fly' || camera.navigation === 'helicopter') && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return; // flying
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
       else if (key === 'i') setTool(tool === 'inspect' ? 'orbit' : 'inspect');
       else if (key === 'n' && curator) setTool(tool === 'annotate' ? 'orbit' : 'annotate');
@@ -1035,6 +1040,8 @@ export function ViewerPage() {
               onElevation={setElevation}
               pointSize={pointSize}
               onPointSize={setPointSize}
+              pointShape={pointShape}
+              onPointShape={setPointShape}
             />
           )}
         </div>

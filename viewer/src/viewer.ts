@@ -7,7 +7,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { color, instancedBufferAttribute, mix, modelWorldMatrix, positionWorld, uniform, vec3, vec4 } from 'three/tsl';
+import { color, float, instancedBufferAttribute, mix, modelWorldMatrix, positionWorld, step, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
@@ -43,6 +43,7 @@ import type {
   ClipKeep,
   Navigation,
   PhotoPose,
+  PointShape,
   Projection,
   ToneMappingName,
   Tool,
@@ -224,6 +225,7 @@ class ViewerImpl implements Viewer {
   private readonly elevationHigh = uniform(1);
   private elevationRange: [number, number] = [0, 1];
   private readonly pointSize = uniform(1);
+  private pointShape: PointShape = 'square';
   private showDimensions = false;
   private readonly boxHelper = new THREE.Box3Helper(new THREE.Box3(), 0xffffff);
 
@@ -503,6 +505,13 @@ class ViewerImpl implements Viewer {
     this.needsRender = true;
   }
 
+  setPointShape(shape: PointShape): void {
+    if (shape === this.pointShape) return;
+    this.pointShape = shape;
+    this.updatePointSprites();
+    this.needsRender = true;
+  }
+
   setPointSize(pixels: number): void {
     if (!Number.isFinite(pixels)) return;
     const was = this.pointSize.value;
@@ -544,6 +553,10 @@ class ViewerImpl implements Viewer {
       const at = instancedBufferAttribute(new THREE.InstancedBufferAttribute(position.array, position.itemSize), 'vec3');
       material.positionNode = at;
       material.sizeNode = this.pointSize;
+      if (this.pointShape === 'round') {
+        material.opacityNode = step(uv().distance(vec2(0.5, 0.5)), float(0.5)); // 1 inside the circle
+        material.alphaTest = 0.5;
+      }
       const own = (this.ownMaterials.get(points) ?? points.material) as THREE.PointsMaterial;
       const centre = at as unknown as ReturnType<typeof vec3>; // the typings lose the attribute's node type
       if (this.mode === 'elevation') material.colorNode = this.elevationColor(modelWorldMatrix.mul(vec4(centre, 1)).y);
@@ -646,7 +659,14 @@ class ViewerImpl implements Viewer {
     const radius = this.modelSphere?.radius ?? 1;
     const position = this.camera.position;
     const direction = this.controls.target.clone().sub(position).normalize();
-    if (mode === 'fly') {
+    // Earth: the left button slides along the ground and the right one turns; orbit the other way round.
+    const earth = mode === 'earth';
+    this.controls.screenSpacePanning = !earth;
+    this.controls.mouseButtons = earth
+      ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }
+      : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    this.controls.touches = earth ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE } : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    if (this.flying) {
       this.controls.maxTargetRadius = Infinity;
       this.controls.minDistance = 0;
       this.controls.enableZoom = false;
@@ -657,13 +677,22 @@ class ViewerImpl implements Viewer {
       const center = this.modelSphere?.center ?? new THREE.Vector3();
       const ahead = THREE.MathUtils.clamp(center.clone().sub(position).dot(direction), radius * 0.3, this.controls.maxDistance);
       this.controls.target.copy(position).addScaledVector(direction, ahead);
-      this.controls.maxTargetRadius = radius;
+      this.controls.maxTargetRadius = this.targetReach(radius);
       this.controls.minDistance = radius * 0.2;
       this.controls.enableZoom = true;
       this.controls.listenToKeyEvents(this.renderer.domElement);
     }
     this.controls.update();
     this.needsRender = true;
+  }
+
+  private get flying(): boolean {
+    return this.navigationMode === 'fly' || this.navigationMode === 'helicopter';
+  }
+
+  /** How far the orbit target may stray from the model's centre: anywhere in flight, three radii over the ground in earth mode. */
+  private targetReach(radius: number): number {
+    return this.flying ? Infinity : this.navigationMode === 'earth' ? radius * 3 : radius;
   }
 
   setFlySpeed(multiple: number): void {
@@ -679,7 +708,7 @@ class ViewerImpl implements Viewer {
 
   /** The camera the scene is drawn and picked with: the perspective one, or the orthographic one placed to match it. */
   private activeCamera(): THREE.Camera {
-    if (this.projectionMode === 'perspective' || this.navigationMode === 'fly' || this.photoPose) return this.camera;
+    if (this.projectionMode === 'perspective' || this.flying || this.photoPose) return this.camera;
     const target = this.controls.target;
     const distance = this.camera.position.distanceTo(target);
     const half = distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
@@ -717,14 +746,20 @@ class ViewerImpl implements Viewer {
     const target = this.controls.target;
     const position = this.camera.position;
     const turn = 2 * delta; // radians per second at full stick
-    if (this.navigationMode === 'fly') {
+    if (this.flying) {
       const forward = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') - stick(1);
       const right = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + stick(0);
       const up = key('KeyE') - key('KeyQ') + trigger(7) - trigger(6);
       const [yaw, pitch] = [-stick(2) * turn, -stick(3) * turn];
       if (!forward && !right && !up && !yaw && !pitch) return false;
       const speed = (this.modelSphere?.radius ?? 1) * 0.5 * this.flySpeed * (key('ShiftLeft', 'ShiftRight') ? 4 : 1) * delta;
-      const ahead = target.clone().sub(position).normalize();
+      const ahead = target.clone().sub(position);
+      if (this.navigationMode === 'helicopter') {
+        // Level flight: forward is the heading on the ground, also when looking straight down.
+        if (Math.abs(ahead.normalize().y) > 0.999) ahead.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+        ahead.y = 0;
+      }
+      ahead.normalize();
       const side = ahead.clone().cross(Y_AXIS).normalize();
       const move = ahead.multiplyScalar(forward).addScaledVector(side, right).addScaledVector(Y_AXIS, up).multiplyScalar(speed);
       position.add(move);
@@ -1349,7 +1384,7 @@ class ViewerImpl implements Viewer {
     }
     const delta = this.timer.getDelta();
     const photo = this.photoPose !== null; // the camera stays put while looking through a photo
-    if (this.navigationMode === 'fly' && !this.flight && !photo) this.keepTargetClose();
+    if (this.flying && !this.flight && !photo) this.keepTargetClose();
     const steered = !this.viewLocked && !photo && this.steer(delta);
     for (const code of this.keysUp) this.keysDown.delete(code);
     this.keysUp.clear();
@@ -1426,7 +1461,7 @@ class ViewerImpl implements Viewer {
     };
     const onKey = (event: KeyboardEvent) => {
       const typing = (event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
-      if (this.navigationMode === 'fly' && !this.viewLocked && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (this.flying && !this.viewLocked && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
         if (FLY_KEYS.has(event.code)) {
           this.keysDown.add(event.code);
           this.keysUp.delete(event.code);
@@ -1841,8 +1876,8 @@ class ViewerImpl implements Viewer {
     this.controls.target.copy(center);
     // The target may move at most one radius from the centre, so panning cannot lose the model.
     this.controls.cursor.copy(center);
-    this.controls.maxTargetRadius = this.navigationMode === 'fly' ? Infinity : radius;
-    this.controls.minDistance = this.navigationMode === 'fly' ? 0 : radius * 0.2;
+    this.controls.maxTargetRadius = this.targetReach(radius);
+    this.controls.minDistance = this.flying ? 0 : radius * 0.2;
     this.controls.maxDistance = distanceToFit * 5;
     this.controls.update();
 

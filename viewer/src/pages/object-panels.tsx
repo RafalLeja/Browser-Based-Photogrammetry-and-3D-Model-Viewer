@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
 import { ELEVATION_COLORS, LENGTH_UNITS, MEASURE_KINDS, cameraPathView, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
-import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3, Viewer, ViewState } from '../index';
+import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, PointShape, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -728,6 +728,8 @@ export interface CameraSettings {
   locked: boolean;
 }
 
+const NAVIGATION_LABELS: Record<Navigation, string> = { orbit: 'Orbit', fly: 'Fly', helicopter: 'Helicopter', earth: 'Earth' };
+
 export const DEFAULT_CAMERA: CameraSettings = { projection: 'perspective', fov: 45, navigation: 'orbit', speed: 0, locked: false };
 
 export function ViewPanel(props: {
@@ -741,7 +743,7 @@ export function ViewPanel(props: {
 }) {
   const { settings, disabled } = props;
   const set = (patch: Partial<CameraSettings>) => props.onChange({ ...settings, ...patch });
-  const flying = settings.navigation === 'fly';
+  const flying = settings.navigation === 'fly' || settings.navigation === 'helicopter';
   return (
     <>
       <Section
@@ -794,15 +796,17 @@ export function ViewPanel(props: {
       </Section>
       <Section title="Move">
         <div className="segmented" role="group" aria-label="Navigation">
-          {(['orbit', 'fly'] as Navigation[]).map((navigation) => (
+          {(Object.keys(NAVIGATION_LABELS) as Navigation[]).map((navigation) => (
             <button key={navigation} type="button" aria-pressed={settings.navigation === navigation} onClick={() => set({ navigation })} disabled={disabled}>
-              {navigation === 'orbit' ? 'Orbit' : 'Fly'}
+              {NAVIGATION_LABELS[navigation]}
             </button>
           ))}
         </div>
         {flying ? (
           <>
-            <p className="muted small">W A S D or the arrow keys move, Q and E go down and up, drag to look around. Hold Shift to go faster.</p>
+            <p className="muted small">
+              W A S D or the arrow keys move{settings.navigation === 'helicopter' ? ' level with the ground' : ''}, Q and E go down and up, drag to look around. Hold Shift to go faster.
+            </p>
             <div className="field">
               <label htmlFor="fly-speed">
                 Speed <output htmlFor="fly-speed">×{(2 ** settings.speed).toFixed(settings.speed < 0 ? 2 : 1)}</output>
@@ -810,6 +814,8 @@ export function ViewPanel(props: {
               <input id="fly-speed" className="range" type="range" min={-4} max={4} step={0.5} value={settings.speed} onChange={(event) => set({ speed: Number(event.target.value) })} disabled={disabled} />
             </div>
           </>
+        ) : settings.navigation === 'earth' ? (
+          <p className="muted small">Drag to slide over the ground, right-drag to turn, scroll to zoom towards the pointer.</p>
         ) : (
           <p className="muted small">Drag to turn around the model, right-drag or two fingers to pan, scroll or pinch to zoom.</p>
         )}
@@ -1381,6 +1387,8 @@ export function InspectPanel(props: {
   onElevation: (range: [number, number]) => void;
   pointSize: number;
   onPointSize: (pixels: number) => void;
+  pointShape: PointShape;
+  onPointShape: (shape: PointShape) => void;
 }) {
   const { info } = props;
   const stats = info?.stats;
@@ -1409,7 +1417,16 @@ export function InspectPanel(props: {
         </p>
         {props.renderMode === 'elevation' && info ? <ElevationLegend info={info} range={props.elevation} units={props.units} onChange={props.onElevation} /> : null}
         {points ? (
-          <Slider id="point-size" label="Point size" value={props.pointSize} min={1} max={10} step={1} format={(v) => `${v} px`} onChange={props.onPointSize} />
+          <>
+            <Slider id="point-size" label="Point size" value={props.pointSize} min={1} max={10} step={1} format={(v) => `${v} px`} onChange={props.onPointSize} />
+            <div className="segmented" role="group" aria-label="Point shape">
+              {(['square', 'round'] as PointShape[]).map((shape) => (
+                <button key={shape} type="button" aria-pressed={props.pointShape === shape} onClick={() => props.onPointShape(shape)} disabled={props.pointSize <= 1}>
+                  {shape === 'square' ? 'Square' : 'Round'}
+                </button>
+              ))}
+            </div>
+          </>
         ) : null}
         <label className="switch">
           <input type="checkbox" checked={props.dimensions} onChange={(event) => props.onDimensions(event.target.checked)} disabled={!info} />

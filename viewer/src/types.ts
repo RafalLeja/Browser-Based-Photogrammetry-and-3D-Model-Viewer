@@ -129,9 +129,14 @@ export type Projection = 'perspective' | 'orthographic';
 
 /**
  * 'orbit' turns around the model. 'fly' moves the camera itself: W A S D or the arrow keys
- * move, Q and E go down and up, dragging looks around, Shift goes faster.
+ * move, Q and E go down and up, dragging looks around, Shift goes faster. 'helicopter' flies
+ * level: W and S keep the height. 'earth' slides over the ground: dragging pans along the
+ * floor, right-dragging turns, scrolling zooms towards the pointer.
  */
-export type Navigation = 'orbit' | 'fly';
+export type Navigation = 'orbit' | 'fly' | 'helicopter' | 'earth';
+
+/** How bigger points of a point cloud are drawn. */
+export type PointShape = 'square' | 'round';
 
 /** 'inside' keeps only what is in the clip box; 'outside' cuts the box away. */
 export type ClipKeep = 'inside' | 'outside';
@@ -403,6 +408,7 @@ export interface Viewer {
   setElevationRange(from: number, to: number): void;
   /** Point size in pixels for point clouds, 1 to 10 (default 1). */
   setPointSize(pixels: number): void;
+  setPointShape(shape: PointShape): void;
   readonly tool: Tool;
   /** Choose what the measure tool measures. A measurement in progress is dropped. */
   setMeasureKind(kind: MeasureKind): void;
