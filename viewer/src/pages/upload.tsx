@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import './upload.css';
-import { Link, Routes } from 'react-router';
+import { Link } from 'react-router';
 
 interface PipelineJob {
   id: string;
@@ -12,6 +12,7 @@ interface PipelineJob {
   progress: number;
   createdAt: string;
   errorMessage?: string;
+  modelId?: string;
 }
 
 interface SSEPayload {
@@ -19,6 +20,7 @@ interface SSEPayload {
   label?: string;
   progress?: number;
   error?: string;
+  modelId?: string;
 }
 
 export function Upload() {
@@ -52,7 +54,6 @@ export function Upload() {
       }
     }
   };
-
 
   const createInitialJob = (
     objectNameInput: string,
@@ -96,7 +97,6 @@ export function Upload() {
     }
   };
 
-
   const streamPipelineStatus = async (
     body: ReadableStream<Uint8Array>,
     jobId: string,
@@ -131,7 +131,6 @@ export function Upload() {
       fileInputRef.current.value = '';
     }
   };
-
 
   const handleStartPipeline = async () => {
     if (selectedFiles.length === 0) return;
@@ -174,6 +173,7 @@ export function Upload() {
           stepLabel: payload.label ?? payload.step,
           progress: payload.progress ?? job.progress,
           errorMessage: payload.error,
+          modelId: payload.modelId ?? job.modelId,
         };
       })
     );
@@ -184,6 +184,8 @@ export function Upload() {
     if (filter === 'COMPLETED') return job.step === 'FINISHED';
     return true;
   });
+
+  const latestFinishedJob = jobs.find((job) => job.step === 'FINISHED' && job.modelId);
 
   return (
     <div className="upload-page">
@@ -274,9 +276,12 @@ export function Upload() {
             <button onClick={() => setFilter('COMPLETED')} disabled={filter === 'COMPLETED'}>Completed</button>
           </div>
 
-          {jobs.some((job) => job.step === 'FINISHED') && (
+          {latestFinishedJob && (
             <nav className="navigation">
-              <Link to="/viewer" className="nav-btn">
+              <Link
+                to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
+                className="nav-btn"
+              >
                 Show Model
               </Link>
             </nav>
@@ -290,35 +295,66 @@ export function Upload() {
             </p>
           )}
 
-          {filteredJobs.map((job) => (
-            <div key={job.id} className="job-card">
-              <div className="job-info">
-                <div className="job-meta">
-                  {job.id} • {job.photoCount} photos ({job.folderName})
-                </div>
-                <strong className="job-title">{job.objectName}</strong>
-              </div>
+          {filteredJobs.map((job) => {
+            const isDone = job.step === 'FINISHED';
+            const isError = job.step === 'ERROR';
 
-              <div className="job-progress-wrapper">
-                <div className="job-status-row">
-                  <span>
-                    ● <strong>{job.stepLabel}</strong> ({job.step})
-                  </span>
-                  <span>{job.progress}%</span>
-                </div>
-
-                <progress value={job.progress} max={100} />
-
-                {job.errorMessage && (
-                  <div className="job-error">
-                    Error: {job.errorMessage}
+            return (
+              <div
+                key={job.id}
+                className={`job-card ${isDone ? 'job-card--completed' : ''} ${isError ? 'job-card--error' : ''}`}
+              >
+                <div className="job-info">
+                  <div className="job-meta">
+                    {job.id} • {job.photoCount} photos ({job.folderName})
                   </div>
-                )}
-              </div>
+                  <strong className="job-title">{job.objectName}</strong>
+                </div>
 
-              <div className="job-time">{job.createdAt}</div>
-            </div>
-          ))}
+                <div className="job-progress-wrapper">
+                  <div className="job-status-row">
+                    <span>
+                      {isDone ? (
+                        <strong className="status-badge-done">✓ Model ready to view</strong>
+                      ) : isError ? (
+                        <strong className="status-badge-error">✕ Reconstruction failed</strong>
+                      ) : (
+                        <>
+                          ● <strong>{job.stepLabel}</strong> ({job.step})
+                        </>
+                      )}
+                    </span>
+                    <span>{job.progress}%</span>
+                  </div>
+
+                  <progress
+                    className={isDone ? 'progress-done' : ''}
+                    value={job.progress}
+                    max={100}
+                  />
+
+                  {job.errorMessage && (
+                    <div className="job-error">
+                      Error: {job.errorMessage}
+                    </div>
+                  )}
+                </div>
+
+                <div className="job-actions">
+                  {isDone && job.modelId ? (
+                    <Link
+                      to={`/viewer?model=${encodeURIComponent(job.modelId)}`}
+                      className="btn-show-model"
+                    >
+                      Show Model
+                    </Link>
+                  ) : (
+                    <span className="job-time">{job.createdAt}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>

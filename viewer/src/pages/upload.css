@@ -73,7 +73,6 @@
   cursor: not-allowed;
 }
 
-/* Sekcja Job Status */
 .jobs-header {
   display: flex;
   justify-content: space-between;
@@ -100,6 +99,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.job-card--completed {
+  background-color: #f4f8f4;
+  border-color: #9bb89d;
+}
+
+.job-card--error {
+  background-color: #faf4f4;
+  border-color: #c99b9b;
 }
 
 .job-info {
@@ -131,7 +141,7 @@
 }
 
 .job-error {
-  color: red;
+  color: #a33a3a;
   font-size: 12px;
   margin-top: 4px;
 }
@@ -139,4 +149,28 @@
 .job-time {
   font-size: 12px;
   color: #666;
+}
+
+.status-badge-done {
+  color: #2f5e34;
+}
+
+.status-badge-error {
+  color: #8f2d2d;
+}
+
+
+.btn-show-model {
+  display: inline-block;
+  padding: 6px 12px;
+  background-color: #e6efe6;
+  border: 1px solid #8aa88c;
+  color: #1f3d22;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn-show-model:hover {
+  background-color: #d8e6d8;
 }

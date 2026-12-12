@@ -19,6 +19,19 @@ const ENVIRONMENTS: Record<string, EnvironmentOptions> = {
 
 const TONE_MAPPINGS: ToneMappingName[] = ['neutral', 'aces', 'agx', 'none'];
 
+interface ApiModel {
+  id: string;
+  title: string;
+  modelUrl: string;
+}
+
+interface ViewerModelEntry {
+  id: string;
+  title: string;
+  url: string;
+  options?: LoadOptions;
+}
+
 export function ViewerPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -26,8 +39,6 @@ export function ViewerPage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedModel = searchParams.get('model');
-  const initialModelKey =
-    requestedModel && MODELS[requestedModel] ? requestedModel : MODELS_LIST[0].id;
 
   useEffect(() => {
     if (!stageRef.current || !statusRef.current || !containerRef.current) return;
@@ -100,6 +111,31 @@ export function ViewerPage() {
     async function init() {
       renderStatus();
 
+      let dbModelsList: ViewerModelEntry[] = [];
+      try {
+        const res = await fetch('http://localhost:8000/api/models');
+        if (res.ok) {
+          const apiData: ApiModel[] = await res.json();
+          dbModelsList = apiData.map((m) => ({
+            id: m.id,
+            title: m.title,
+            url: m.modelUrl,
+          }));
+        }
+      } catch (err) {
+        console.warn('Could not fetch models from backend, falling back to static list:', err);
+      }
+      const allModelsList: ViewerModelEntry[] = [...dbModelsList, ...MODELS_LIST];
+      const allModelsMap: Record<string, ViewerModelEntry> = {
+        ...MODELS,
+        ...Object.fromEntries(dbModelsList.map((m) => [m.id, m])),
+      };
+
+      const initialModelKey =
+        requestedModel && allModelsMap[requestedModel]
+          ? requestedModel
+          : allModelsList[0].id;
+
       const viewer = await createViewer(stage, {
         forceWebGL: new URLSearchParams(location.search).has('webgl'),
         environment: { hdrUrl: STUDIO_HDR, showBackground: false },
@@ -148,7 +184,7 @@ export function ViewerPage() {
 
       // Labels for map in lil-gui: { "Damaged Helmet": "DamagedHelmet", ... }
       const modelOptions = Object.fromEntries(
-        MODELS_LIST.map((m) => [m.title, m.id])
+        allModelsList.map((m) => [m.title, m.id])
       );
 
       gui = new GUI({ title: 'Viewer controls', container });
@@ -160,7 +196,7 @@ export function ViewerPage() {
         .add(params, 'model', modelOptions)
         .name('Model')
         .onChange((selectedId: string) => {
-          const nextModel = MODELS[selectedId];
+          const nextModel = allModelsMap[selectedId];
           if (!nextModel) return;
           statusObj.model = nextModel.title;
           renderStatus();
@@ -201,8 +237,7 @@ export function ViewerPage() {
       gui.add(params, 'testMeasure').name('Test measure (stub)');
       gui.add(params, 'testPin').name('Test pin (stub)');
 
-      // Load initial model
-      const initialModel = MODELS[params.model];
+      const initialModel = allModelsMap[params.model];
       statusObj.model = initialModel.title;
       renderStatus();
       await viewer.load(initialModel.url, initialModel.options).catch(ignoreRejection);
