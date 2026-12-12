@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { errorMessage } from '../src/api.ts';
 import { escapeHtml, formatBytes, formatCount, formatDimensions, formatDuration, formatRelative, initials, safeNext } from '../src/lib/format.ts';
 
 test('formatters read like a person would write them', () => {
@@ -34,6 +35,13 @@ test('safeNext only follows same-site paths after login', () => {
   assert.equal(safeNext('/\\evil.example'), '/collection');
   assert.equal(safeNext('https://evil.example'), '/collection');
   assert.equal(safeNext(null), '/collection');
+});
+
+test('errorMessage reads FastAPI errors and falls back to plain words', () => {
+  assert.equal(errorMessage(401, { detail: 'Wrong login or password.' }), 'Wrong login or password.');
+  assert.equal(errorMessage(422, { detail: [{ loc: ['body', 'title'], msg: 'Field required' }] }), 'title: Field required');
+  assert.match(errorMessage(0, null), /Cannot reach the server/);
+  assert.match(errorMessage(502, null), /server had a problem/);
 });
 
 test('an embed code cannot be broken or hijacked by a title', () => {
