@@ -1,6 +1,6 @@
 # Viewer
 
-A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It will gain a measuring ruler (W04) and annotation pins (W05). The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
+A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It has measuring tools (distance, angle, height) and annotation pins. The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
 
 ## Requirements
 
@@ -45,7 +45,9 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.enableMeasure(on, tool?)` | implemented: `'distance'` (2 clicks: straight line, plus the path over the surface where longer), `'angle'` (3 clicks, corner 2nd), `'height'` (2 clicks: vertical, level, slope) | W06 |
 | `viewer.clearMeasurements()` | implemented; `load()` does it too | W06 |
 | `viewer.setUnits(units)` / `viewer.units` | implemented: `scale` is metres per model unit (`null` until a scan is calibrated), `unit` is `'auto'`, `'mm'`, `'cm'` or `'m'` | W06 |
-| `viewer.addPin(pin)` / `viewer.removePin(id)` | stub: stores the pin and logs a warning, draws nothing | W05 |
+| `viewer.setPins(pins)` / `viewer.addPin(pin)` / `viewer.removePin(id)` | implemented: numbered buttons over the model in list order, dimmed while the model hides them | W05 |
+| `viewer.enablePinPlacing(on)` | implemented: while on, a click on the model emits `pin-place`; while the measure tool is also on, it takes the click | W05 |
+| `viewer.setActivePin(id)` / `viewer.focusPin(id)` | implemented: highlight a pin; fly the camera to it, facing its surface | W05 |
 | `viewer.on(type, handler)` | implemented, returns an unsubscribe function | W01 |
 | `viewer.dispose()` | implemented, a second call does nothing | W01 |
 
@@ -81,7 +83,8 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `angle` | `{ points, degrees }`, the corner is `points[1]` | implemented | W06 |
 | `height` | `{ start, end, height, run, slope }`, model units, `slope` in degrees | implemented | W06 |
 | `pending` | `{ tool, points }`: clicks so far of an unfinished measurement, 0 when none | implemented | W06 |
-| `pin-click` | `{ id }` | not emitted yet | W05 |
+| `pin-click` | `{ id }`, a pin was clicked or activated with the keyboard | implemented | W05 |
+| `pin-place` | `{ position, normal }`, the clicked surface point in the file's own coordinates | implemented | W05 |
 
 ### Behaviour to rely on
 
