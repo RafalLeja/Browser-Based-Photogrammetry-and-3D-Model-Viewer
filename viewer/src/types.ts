@@ -124,6 +124,15 @@ export interface SectionOptions {
   flip?: boolean;
 }
 
+/** Perspective, or orthographic: no foreshortening, so parallel edges stay parallel and sizes compare across the view. */
+export type Projection = 'perspective' | 'orthographic';
+
+/**
+ * 'orbit' turns around the model. 'fly' moves the camera itself: W A S D or the arrow keys
+ * move, Q and E go down and up, dragging looks around, Shift goes faster.
+ */
+export type Navigation = 'orbit' | 'fly';
+
 /** 'inside' keeps only what is in the clip box; 'outside' cuts the box away. */
 export type ClipKeep = 'inside' | 'outside';
 
@@ -338,6 +347,20 @@ export interface Viewer {
   setView(view: ViewState, options?: { animate?: boolean }): void;
   /** Choose what a click on the model does. Escape returns to 'orbit'. */
   setTool(tool: Tool): void;
+  readonly projection: Projection;
+  /** Orthographic needs orbiting: while flying the view stays in perspective. */
+  setProjection(projection: Projection): void;
+  /** The vertical field of view in degrees. */
+  readonly fov: number;
+  /** Sets the vertical field of view, 20 to 100 degrees (default 45). */
+  setFov(degrees: number): void;
+  readonly navigation: Navigation;
+  /** Orbit or fly. A game controller steers in both: in orbit the left stick turns and the right stick zooms; in flight the left stick moves and the right stick looks, with the triggers for down and up. */
+  setNavigation(mode: Navigation): void;
+  /** Flying speed as a multiple of the default, which crosses the model in about four seconds. */
+  setFlySpeed(multiple: number): void;
+  /** Holds the camera still: pointer, keys and controller no longer move it. The tools still work. */
+  setViewLocked(locked: boolean): void;
   readonly tool: Tool;
   /** Choose what the measure tool measures. A measurement in progress is dropped. */
   setMeasureKind(kind: MeasureKind): void;

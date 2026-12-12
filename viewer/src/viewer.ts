@@ -15,7 +15,7 @@ import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
-import { boxPlanes, clipBoxBounds, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
+import { boxPlanes, clipBoxBounds, deadZone, dimensionEdges, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane, subjectCrop } from './measure';
 import { centroid, pathLength, sliceTriangle } from './geometry';
 import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
@@ -40,6 +40,8 @@ import type {
   SectionOptions,
   ClipBoxOptions,
   ClipKeep,
+  Navigation,
+  Projection,
   ToneMappingName,
   Tool,
   TurntableOptions,
@@ -65,6 +67,15 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** The widest image a browser encodes as WebP. */
 const MAX_WEBP_SIZE = 16383;
 const FLIGHT_MS = 750;
+const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+
+/** Turns `point` around `pivot`: `yaw` about the up axis, `pitch` towards or away from it (radians). */
+function turnAround(point: THREE.Vector3, pivot: THREE.Vector3, yaw: number, pitch: number): void {
+  const spherical = new THREE.Spherical().setFromVector3(point.clone().sub(pivot));
+  spherical.theta += yaw;
+  spherical.phi = THREE.MathUtils.clamp(spherical.phi + pitch, 0.01, Math.PI - 0.01);
+  point.copy(pivot).add(new THREE.Vector3().setFromSpherical(spherical));
+}
 /** Pins hidden behind the model are re-checked at most this often while the camera moves. */
 const OCCLUSION_INTERVAL_MS = 120;
 
@@ -176,6 +187,15 @@ class ViewerImpl implements Viewer {
   private hoverFrame = 0;
   private activePin: string | null = null;
   private flight: { from: ViewState; to: ViewState; start: number } | null = null;
+  private projectionMode: Projection = 'perspective';
+  /** Follows the perspective camera's pose; the visible part matches its view at the target's distance. */
+  private readonly ortho = new THREE.OrthographicCamera();
+  private navigationMode: Navigation = 'orbit';
+  private flySpeed = 1;
+  private viewLocked = false;
+  private readonly keysDown = new Set<string>();
+  private gamepadSeen = false;
+  private steering = false;
   /** Render-on-demand: set whenever the picture may have changed. */
   private needsRender = true;
   private lastOcclusion = 0;
@@ -248,8 +268,8 @@ class ViewerImpl implements Viewer {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    // Stops the camera flipping over the bottom pole.
-    this.controls.maxPolarAngle = Math.PI * 0.95;
+    // All the way under the model, for the view from below; OrbitControls itself stops short of the pole.
+    this.controls.maxPolarAngle = Math.PI;
     // The wheel zooms towards the point under the pointer, so a detail is one gesture away.
     this.controls.zoomToCursor = true;
     // A grab hand over the canvas shows that the model can be dragged.
@@ -501,6 +521,138 @@ class ViewerImpl implements Viewer {
     this.userMovedCamera = true;
     this.needsRender = true;
     this.emitter.emit('view-change', this.getView());
+  }
+
+  get projection(): Projection {
+    return this.projectionMode;
+  }
+
+  setProjection(projection: Projection): void {
+    this.projectionMode = projection;
+    this.occlusionStale = true;
+    this.needsRender = true;
+  }
+
+  get fov(): number {
+    return this.camera.fov;
+  }
+
+  setFov(degrees: number): void {
+    if (!Number.isFinite(degrees)) return;
+    this.camera.fov = THREE.MathUtils.clamp(degrees, 20, 100);
+    this.camera.updateProjectionMatrix();
+    this.occlusionStale = true;
+    this.needsRender = true;
+  }
+
+  get navigation(): Navigation {
+    return this.navigationMode;
+  }
+
+  setNavigation(mode: Navigation): void {
+    if (mode === this.navigationMode) return;
+    this.navigationMode = mode;
+    this.flight = null;
+    this.keysDown.clear();
+    const radius = this.modelSphere?.radius ?? 1;
+    const position = this.camera.position;
+    const direction = this.controls.target.clone().sub(position).normalize();
+    if (mode === 'fly') {
+      this.controls.maxTargetRadius = Infinity;
+      this.controls.minDistance = 0;
+      this.controls.enableZoom = false;
+      this.controls.stopListenToKeyEvents(); // the arrow keys fly instead of panning
+      this.keepTargetClose();
+    } else {
+      // Orbit around the point ahead nearest the model's centre, so the model stays in reach.
+      const center = this.modelSphere?.center ?? new THREE.Vector3();
+      const ahead = THREE.MathUtils.clamp(center.clone().sub(position).dot(direction), radius * 0.3, this.controls.maxDistance);
+      this.controls.target.copy(position).addScaledVector(direction, ahead);
+      this.controls.maxTargetRadius = radius;
+      this.controls.minDistance = radius * 0.2;
+      this.controls.enableZoom = true;
+      this.controls.listenToKeyEvents(this.renderer.domElement);
+    }
+    this.controls.update();
+    this.needsRender = true;
+  }
+
+  setFlySpeed(multiple: number): void {
+    if (multiple > 0) this.flySpeed = multiple;
+  }
+
+  setViewLocked(locked: boolean): void {
+    this.viewLocked = locked;
+    this.controls.enabled = !locked;
+    this.flight = null;
+    this.keysDown.clear();
+  }
+
+  /** The camera the scene is drawn and picked with: the perspective one, or the orthographic one placed to match it. */
+  private activeCamera(): THREE.Camera {
+    if (this.projectionMode === 'perspective' || this.navigationMode === 'fly') return this.camera;
+    const target = this.controls.target;
+    const distance = this.camera.position.distanceTo(target);
+    const half = distance * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    // Set back by a few radii, so nothing between the camera and the target is cut off.
+    const back = (this.modelSphere?.radius ?? 1) * 4;
+    const o = this.ortho;
+    o.left = -half * this.camera.aspect;
+    o.right = half * this.camera.aspect;
+    o.top = half;
+    o.bottom = -half;
+    o.near = 0;
+    o.far = distance + back * 2;
+    o.position.copy(this.camera.position).sub(target).setLength(back).add(this.camera.position);
+    o.quaternion.copy(this.camera.quaternion);
+    o.updateProjectionMatrix();
+    o.updateMatrixWorld();
+    return o;
+  }
+
+  /** In flight the orbit target sits just ahead of the camera, so dragging turns the camera in place. */
+  private keepTargetClose(): void {
+    const close = (this.modelSphere?.radius ?? 1) * 0.01;
+    const offset = this.controls.target.clone().sub(this.camera.position);
+    if (Math.abs(offset.length() - close) < close * 0.5) return;
+    this.controls.target.copy(this.camera.position).addScaledVector(offset.normalize(), close);
+    this.controls.update();
+  }
+
+  /** Moves the camera by the keys held in flight and by a game controller. True when it moved. */
+  private steer(delta: number): boolean {
+    const pad = this.gamepadSeen ? (navigator.getGamepads?.().find((p) => p?.connected) ?? null) : null;
+    const stick = (axis: number) => deadZone(pad?.axes[axis] ?? 0);
+    const trigger = (button: number) => pad?.buttons[button]?.value ?? 0;
+    const key = (...codes: string[]) => (codes.some((code) => this.keysDown.has(code)) ? 1 : 0);
+    const target = this.controls.target;
+    const position = this.camera.position;
+    const turn = 2 * delta; // radians per second at full stick
+    if (this.navigationMode === 'fly') {
+      const forward = key('KeyW', 'ArrowUp') - key('KeyS', 'ArrowDown') - stick(1);
+      const right = key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft') + stick(0);
+      const up = key('KeyE') - key('KeyQ') + trigger(7) - trigger(6);
+      const [yaw, pitch] = [-stick(2) * turn, -stick(3) * turn];
+      if (!forward && !right && !up && !yaw && !pitch) return false;
+      const speed = (this.modelSphere?.radius ?? 1) * 0.5 * this.flySpeed * (key('ShiftLeft', 'ShiftRight') ? 4 : 1) * delta;
+      const ahead = target.clone().sub(position).normalize();
+      const side = ahead.clone().cross(Y_AXIS).normalize();
+      const move = ahead.multiplyScalar(forward).addScaledVector(side, right).addScaledVector(Y_AXIS, up).multiplyScalar(speed);
+      position.add(move);
+      target.add(move);
+      if (yaw || pitch) turnAround(target, position, yaw, pitch);
+    } else {
+      const [yaw, pitch, zoom] = [-stick(0) * turn, -stick(1) * turn, stick(3)];
+      if (!yaw && !pitch && !zoom) return false;
+      turnAround(position, target, yaw, pitch);
+      const offset = position.clone().sub(target);
+      offset.setLength(THREE.MathUtils.clamp(offset.length() * (1 + zoom * delta), this.controls.minDistance, this.controls.maxDistance));
+      position.copy(target).add(offset);
+    }
+    this.flight = null;
+    this.userMovedCamera = true;
+    this.occlusionStale = true;
+    return true;
   }
 
   getView(): ViewState {
@@ -793,7 +945,7 @@ class ViewerImpl implements Viewer {
   screenshot(options?: ScreenshotOptions): Promise<Blob> {
     const canvas = this.renderer.domElement;
     // Render and copy in the same task: the drawing buffer is only guaranteed until it is shown.
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.activeCamera());
     const crop = (options?.fit === 'subject' && this.subjectRect(options.aspect ?? 4 / 3)) || {
       x: 0,
       y: 0,
@@ -838,7 +990,7 @@ class ViewerImpl implements Viewer {
     let points: { x: number; y: number }[] | null = [];
     for (let frame = 0; frame < frames && points; frame++) {
       turnTo(frame);
-      const corners = this.boxOnScreen();
+      const corners = this.boxOnScreen(this.camera);
       points = corners ? points.concat(corners) : null;
     }
     const whole = [
@@ -879,7 +1031,7 @@ class ViewerImpl implements Viewer {
       this.camera.updateMatrixWorld();
       this.renderer.setPixelRatio(pixelRatio);
       this.renderer.setSize(size.x, size.y, false);
-      this.renderer.render(this.scene, this.camera);
+      this.renderer.render(this.scene, this.activeCamera());
       this.needsRender = true;
     }
 
@@ -954,13 +1106,19 @@ class ViewerImpl implements Viewer {
       }
       this.needsRender = true;
     }
+    const delta = this.timer.getDelta();
+    if (this.navigationMode === 'fly' && !this.flight) this.keepTargetClose();
+    const steered = !this.viewLocked && this.steer(delta);
+    if (steered) this.needsRender = true;
+    else if (this.steering) this.emitter.emit('view-change', this.getView()); // keys or sticks let go
+    this.steering = steered;
     // update() returns true while damping or auto-rotate still moves the camera.
-    const moved = this.controls.update(this.timer.getDelta());
+    const moved = this.controls.update(delta);
     if (moved) this.occlusionStale = true;
     const occlusionDue = this.occlusionStale && now - this.lastOcclusion > OCCLUSION_INTERVAL_MS;
     if (!moved && !this.needsRender && !occlusionDue) return; // Nothing changed: skip the frame.
     this.needsRender = false;
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.activeCamera());
     if (occlusionDue) {
       this.updateOcclusion();
       this.lastOcclusion = now;
@@ -1012,7 +1170,19 @@ class ViewerImpl implements Viewer {
         this.needsRender = true;
       });
     };
+    const onKeyUp = (event: KeyboardEvent) => this.keysDown.delete(event.code);
+    const onBlur = () => this.keysDown.clear();
+    const onGamepad = () => {
+      this.gamepadSeen = true;
+    };
     const onKey = (event: KeyboardEvent) => {
+      const typing = (event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
+      if (this.navigationMode === 'fly' && !this.viewLocked && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (FLY_KEYS.has(event.code)) {
+          this.keysDown.add(event.code);
+          event.preventDefault();
+        }
+      }
       if (event.key === 'Enter' && this.currentTool === 'measure' && this.pending.length > 0) {
         this.finishMeasurement();
         return;
@@ -1028,11 +1198,17 @@ class ViewerImpl implements Viewer {
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointermove', onMove);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('gamepadconnected', onGamepad);
     return () => {
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointermove', onMove);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('gamepadconnected', onGamepad);
     };
   }
 
@@ -1193,7 +1369,7 @@ class ViewerImpl implements Viewer {
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.raycaster.setFromCamera(ndc, this.camera);
+    this.raycaster.setFromCamera(ndc, this.activeCamera());
     return this.firstVisibleHit(this.raycaster.intersectObject(this.model, true));
   }
 
@@ -1205,10 +1381,13 @@ class ViewerImpl implements Viewer {
   private updateOcclusion(): void {
     this.occluded.clear();
     if (!this.model || this.pins.size === 0) return;
-    const origin = this.camera.position;
     const tolerance = (this.modelSphere?.radius ?? 1) * 0.02;
+    const orthographic = this.activeCamera() === this.ortho;
+    const toCamera = this.camera.position.clone().sub(this.controls.target).normalize();
     for (const pin of this.pins.values()) {
       const point = this.toWorld(pin.position);
+      // Orthographic rays all run along the view direction, from in front of the model.
+      const origin = orthographic ? point.clone().addScaledVector(toCamera, (this.modelSphere?.radius ?? 1) * 4) : this.camera.position;
       const toPin = point.clone().sub(origin);
       const length = toPin.length();
       this.raycaster.set(origin, toPin.divideScalar(length));
@@ -1288,7 +1467,7 @@ class ViewerImpl implements Viewer {
   }
 
   private project(world: THREE.Vector3): ScreenPoint {
-    const ndc = world.clone().project(this.camera);
+    const ndc = world.clone().project(this.activeCamera());
     const canvas = this.renderer.domElement;
     return {
       x: ((ndc.x + 1) / 2) * canvas.clientWidth,
@@ -1354,7 +1533,7 @@ class ViewerImpl implements Viewer {
   }
 
   /** The model box's corners in canvas pixels, or null when there is no model or one is behind the camera. */
-  private boxOnScreen(): { x: number; y: number }[] | null {
+  private boxOnScreen(camera: THREE.Camera = this.activeCamera()): { x: number; y: number }[] | null {
     if (!this.model) return null;
     const { min, max } = this.modelBox;
     const canvas = this.renderer.domElement;
@@ -1362,7 +1541,7 @@ class ViewerImpl implements Viewer {
     for (const x of [min.x, max.x])
       for (const y of [min.y, max.y])
         for (const z of [min.z, max.z]) {
-          const ndc = new THREE.Vector3(x, y, z).project(this.camera);
+          const ndc = new THREE.Vector3(x, y, z).project(camera);
           if (ndc.z < -1 || ndc.z > 1) return null; // A corner behind the camera: keep the whole view.
           points.push({ x: ((ndc.x + 1) / 2) * canvas.width, y: ((1 - ndc.y) / 2) * canvas.height });
         }
@@ -1399,8 +1578,8 @@ class ViewerImpl implements Viewer {
     this.controls.target.copy(center);
     // The target may move at most one radius from the centre, so panning cannot lose the model.
     this.controls.cursor.copy(center);
-    this.controls.maxTargetRadius = radius;
-    this.controls.minDistance = radius * 0.2;
+    this.controls.maxTargetRadius = this.navigationMode === 'fly' ? Infinity : radius;
+    this.controls.minDistance = this.navigationMode === 'fly' ? 0 : radius * 0.2;
     this.controls.maxDistance = distanceToFit * 5;
     this.controls.update();
 

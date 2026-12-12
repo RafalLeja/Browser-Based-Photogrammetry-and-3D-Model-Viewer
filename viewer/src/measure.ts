@@ -51,6 +51,12 @@ export function sectionPlane(
   return { normal, constant: -sign * at };
 }
 
+/** A game controller axis with a dead zone: 0 near the centre, then rising from 0 to ±1. */
+export function deadZone(value: number, zone = 0.15): number {
+  const size = Math.abs(value);
+  return size < zone ? 0 : Math.sign(value) * Math.min(1, (size - zone) / (1 - zone));
+}
+
 /** A clip box in world space, from fractions of the model's box; each axis sorted and kept within it. */
 export function clipBoxBounds(min: Vec3, max: Vec3, from: Vec3, to: Vec3): { min: Vec3; max: Vec3 } {
   const at = (i: number, t: number) => min[i] + (max[i] - min[i]) * Math.min(Math.max(t, 0), 1);

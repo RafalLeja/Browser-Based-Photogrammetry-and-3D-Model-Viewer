@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boxPlanes, clipBoxBounds, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
+import { boxPlanes, clipBoxBounds, deadZone, distance, easeInOutCubic, isViewState, keptByBox, lerpVec3, sectionPlane } from '../src/measure.ts';
 import { formatLength } from '../src/units.ts';
 
 test('a known-size cube gives the correct distances (1 unit = 1 m)', () => {
@@ -71,4 +71,13 @@ test('a clip box keeps its inside, or cuts it away, on the right side of each pl
   assert.equal(keptByBox([0, 1, -0.5], min, max, 'inside'), true);
   assert.equal(keptByBox([0, 1, -0.5], min, max, 'outside'), false);
   assert.equal(keptByBox([0, 1, 0.5], min, max, 'outside'), true);
+});
+
+test('a game controller stick rests at zero and reaches one at full tilt', () => {
+  assert.equal(deadZone(0.1), 0);
+  assert.equal(deadZone(-0.14), 0);
+  assert.equal(deadZone(1), 1);
+  assert.equal(deadZone(-1), -1);
+  assert.ok(Math.abs(deadZone(0.575) - 0.5) < 1e-12);
+  assert.equal(deadZone(1.2), 1); // some controllers overshoot
 });

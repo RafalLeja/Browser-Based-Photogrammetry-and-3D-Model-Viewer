@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
 import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
-import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, ProfileSegment, RenderMode, RendererBackend, Units, Vec3 } from '../index';
+import type { ClipBoxOptions, ClipKeep, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Navigation, ProfileSegment, Projection, RenderMode, RendererBackend, Units, Vec3 } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -511,6 +511,123 @@ export function NotesPanel(props: {
           <Icon name="file" /> Condition report
         </button>
       ) : null}
+    </>
+  );
+}
+
+// ---------- View ----------
+
+/** Directions from the model's centre towards the camera. North is -Z, up is +Y. */
+export const VIEW_PRESETS: { label: string; hint: string; direction: Vec3 }[] = [
+  { label: 'Top', hint: 'Look straight down, north up', direction: [0, 1, 1e-4] },
+  { label: 'Bottom', hint: 'Look straight up from below', direction: [0, -1, 1e-4] },
+  { label: 'Front', hint: 'From the south, looking north', direction: [0, 0, 1] },
+  { label: 'Back', hint: 'From the north, looking south', direction: [0, 0, -1] },
+  { label: 'Left', hint: 'From the west, looking east', direction: [-1, 0, 0] },
+  { label: 'Right', hint: 'From the east, looking west', direction: [1, 0, 0] },
+];
+
+export interface CameraSettings {
+  projection: Projection;
+  fov: number;
+  navigation: Navigation;
+  /** Fly speed as a power of two: 0 is the default speed. */
+  speed: number;
+  locked: boolean;
+}
+
+export const DEFAULT_CAMERA: CameraSettings = { projection: 'perspective', fov: 45, navigation: 'orbit', speed: 0, locked: false };
+
+export function ViewPanel(props: {
+  settings: CameraSettings;
+  disabled: boolean;
+  gamepad: boolean;
+  onChange: (next: CameraSettings) => void;
+  onPreset: (direction: Vec3) => void;
+  onWhole: () => void;
+}) {
+  const { settings, disabled } = props;
+  const set = (patch: Partial<CameraSettings>) => props.onChange({ ...settings, ...patch });
+  const flying = settings.navigation === 'fly';
+  return (
+    <>
+      <Section
+        title="Look from"
+        action={
+          <button type="button" className="btn btn-sm btn-ghost" onClick={props.onWhole} disabled={disabled}>
+            <Icon name="maximize" /> Whole model
+          </button>
+        }
+      >
+        <div className="mode-grid view-presets" role="group" aria-label="Look from">
+          {VIEW_PRESETS.map((preset) => (
+            <button key={preset.label} type="button" className="mode" onClick={() => props.onPreset(preset.direction)} disabled={disabled}>
+              <strong>{preset.label}</strong>
+              <span className="muted small">{preset.hint}</span>
+            </button>
+          ))}
+        </div>
+      </Section>
+      <Section title="Camera">
+        <div className="segmented" role="group" aria-label="Projection">
+          {(['perspective', 'orthographic'] as Projection[]).map((projection) => (
+            <button
+              key={projection}
+              type="button"
+              aria-pressed={settings.projection === projection && !(flying && projection === 'orthographic')}
+              onClick={() => set({ projection })}
+              disabled={disabled || (flying && projection === 'orthographic')}
+            >
+              {projection === 'perspective' ? 'Perspective' : 'Orthographic'}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">
+          {settings.projection === 'orthographic' && !flying
+            ? 'Orthographic: no perspective, so parallel edges stay parallel and sizes compare across the view, as in a drawing.'
+            : 'Perspective: as the eye or a camera sees.'}
+          {flying ? ' Flying always uses perspective.' : ''}
+        </p>
+        <div className="field">
+          <label htmlFor="camera-fov">
+            Field of view <output htmlFor="camera-fov">{Math.round(settings.fov)}°</output>
+          </label>
+          <input id="camera-fov" className="range" type="range" min={20} max={100} step={1} value={settings.fov} onChange={(event) => set({ fov: Number(event.target.value) })} disabled={disabled} />
+        </div>
+        <label className="switch">
+          <input type="checkbox" checked={settings.locked} onChange={(event) => set({ locked: event.target.checked })} disabled={disabled} />
+          Lock the view
+        </label>
+      </Section>
+      <Section title="Move">
+        <div className="segmented" role="group" aria-label="Navigation">
+          {(['orbit', 'fly'] as Navigation[]).map((navigation) => (
+            <button key={navigation} type="button" aria-pressed={settings.navigation === navigation} onClick={() => set({ navigation })} disabled={disabled}>
+              {navigation === 'orbit' ? 'Orbit' : 'Fly'}
+            </button>
+          ))}
+        </div>
+        {flying ? (
+          <>
+            <p className="muted small">W A S D or the arrow keys move, Q and E go down and up, drag to look around. Hold Shift to go faster.</p>
+            <div className="field">
+              <label htmlFor="fly-speed">
+                Speed <output htmlFor="fly-speed">×{(2 ** settings.speed).toFixed(settings.speed < 0 ? 2 : 1)}</output>
+              </label>
+              <input id="fly-speed" className="range" type="range" min={-4} max={4} step={0.5} value={settings.speed} onChange={(event) => set({ speed: Number(event.target.value) })} disabled={disabled} />
+            </div>
+          </>
+        ) : (
+          <p className="muted small">Drag to turn around the model, right-drag or two fingers to pan, scroll or pinch to zoom.</p>
+        )}
+        <p className="muted small">
+          {props.gamepad
+            ? flying
+              ? 'Game controller: the left stick moves, the right stick looks, the triggers go down and up.'
+              : 'Game controller: the left stick turns, the right stick zooms.'
+            : 'A game controller works too: press any of its buttons.'}
+        </p>
+      </Section>
     </>
   );
 }

@@ -5,7 +5,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import { MEASURE_KINDS, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
+import { MEASURE_KINDS, azimuth, compassPoint, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
 import type { ClipBoxOptions, EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
@@ -22,7 +22,10 @@ import {
   NotesPanel,
   OverviewPanel,
   RENDER_MODES,
+  ViewPanel,
   WHOLE_BOX,
+  DEFAULT_CAMERA,
+  type CameraSettings,
   type DraftPin,
   type ExportFormat,
   type MeasureExport,
@@ -32,7 +35,7 @@ import {
 const STUDIO_HDR = `${import.meta.env.BASE_URL}hdr/studio_small_09_1k.hdr`;
 const TOUR_STEP_MS = 4500;
 const SWEEP_MS = 9000;
-type Tab = 'overview' | 'notes' | 'measure' | 'light' | 'inspect';
+type Tab = 'overview' | 'notes' | 'measure' | 'view' | 'light' | 'inspect';
 // Spark and a WebGL renderer load only when a visitor turns the photoreal view on.
 const SplatStage = lazy(() => import('../components/splat-stage'));
 
@@ -88,6 +91,7 @@ const SHORTCUTS: [string, string][] = [
   ['N', 'Add a note (curators)'],
   ['S', 'Section plane on or off'],
   ['B', 'Clip box on or off'],
+  ['W A S D, Q E', 'Fly, after choosing Fly in the View panel'],
   ['D', 'Overall dimensions on or off'],
   ['1 – 4', 'Colour, clay, wireframe, normals'],
   ['R', 'Reset the view'],
@@ -146,6 +150,8 @@ export function ViewerPage() {
   const [dimensions, setDimensions] = useState(false);
   const [section, setSection] = useState({ enabled: false, axis: 'y' as SectionAxis, position: 0.5, flip: false });
   const [clipBox, setClipBox] = useState<Required<ClipBoxOptions>>(WHOLE_BOX);
+  const [camera, setCamera] = useState<CameraSettings>(DEFAULT_CAMERA);
+  const [gamepad, setGamepad] = useState(false);
   const [dialog, setDialog] = useState<'share' | 'cite' | 'edit' | 'shortcuts' | null>(null);
   const [shareLink, setShareLink] = useState<{ url: string; embed: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'object' } | { kind: 'note'; id: number } | null>(null);
@@ -203,6 +209,42 @@ export function ViewerPage() {
   useEffect(() => {
     if (viewer && info) viewer.setClipBox(clipBox);
   }, [viewer, info, clipBox]);
+
+  useEffect(() => {
+    if (!viewer) return;
+    viewer.setProjection(camera.projection);
+    viewer.setFov(camera.fov);
+    viewer.setNavigation(camera.navigation);
+    viewer.setFlySpeed(2 ** camera.speed);
+    viewer.setViewLocked(camera.locked);
+  }, [viewer, camera]);
+
+  useEffect(() => {
+    const check = () => setGamepad(Boolean(navigator.getGamepads?.().some((pad) => pad?.connected)));
+    window.addEventListener('gamepadconnected', check);
+    window.addEventListener('gamepaddisconnected', check);
+    return () => {
+      window.removeEventListener('gamepadconnected', check);
+      window.removeEventListener('gamepaddisconnected', check);
+    };
+  }, []);
+
+  // The address bar keeps the camera (?camera=…), so a copied link opens the same view.
+  useEffect(() => {
+    if (!viewer) return;
+    return viewer.on('view-change', (view) => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('camera', [...view.position, ...view.target].map((v) => Number(v.toPrecision(5))).join(','));
+      window.history.replaceState(window.history.state, '', url); // not navigate(): no re-render per camera move
+    });
+  }, [viewer]);
+  const openingCamera = useRef(params.get('camera'));
+  useEffect(() => {
+    const numbers = openingCamera.current?.split(',').map(Number);
+    if (!viewer || !info || params.get('view') || numbers?.length !== 6) return; // a shared view wins
+    viewer.setView({ position: [numbers[0], numbers[1], numbers[2]], target: [numbers[3], numbers[4], numbers[5]] }, { animate: false });
+    openingCamera.current = null;
+  }, [viewer, info, params]);
 
   const toggleClipBox = () => {
     if (!clipBox.enabled) setTab('inspect');
@@ -336,6 +378,7 @@ export function ViewerPage() {
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
       if (photoreal && ['m', 'n', 'i', 's', 'b', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
+      if (camera.navigation === 'fly' && ['w', 'a', 's', 'd', 'q', 'e'].includes(key)) return; // flying
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
       else if (key === 'i') setTool(tool === 'inspect' ? 'orbit' : 'inspect');
       else if (key === 'n' && curator) setTool(tool === 'annotate' ? 'orbit' : 'annotate');
@@ -625,6 +668,8 @@ export function ViewerPage() {
           </div>
         </div>
 
+        {viewer && info && !photoreal ? <Compass viewer={viewer} /> : null}
+
         {hint ? (
           <div className="glass glass-pill stage-hint" role="status">
             {hint}
@@ -703,6 +748,7 @@ export function ViewerPage() {
               ['overview', 'Overview', null],
               ['notes', 'Notes', noteCount],
               ['measure', 'Measure', measurements.length || null],
+              ['view', 'View', null],
               ['light', 'Light', null],
               ['inspect', 'Inspect', null],
             ] as [Tab, string, number | null][]
@@ -803,6 +849,15 @@ export function ViewerPage() {
               onStart={() => setTool(tool === 'measure' ? 'orbit' : 'measure')}
               onUndo={() => viewer?.undoMeasurement()}
               onClear={() => viewer?.clearMeasurements()}
+            />
+          ) : tab === 'view' ? (
+            <ViewPanel
+              settings={camera}
+              disabled={!info || Boolean(photoreal)}
+              gamepad={gamepad}
+              onChange={setCamera}
+              onPreset={(direction) => viewer?.viewFrom(direction)}
+              onWhole={resetView}
             />
           ) : tab === 'light' ? (
             <LightPanel
@@ -949,6 +1004,36 @@ export function ViewerPage() {
         onConfirm={() => void deleteConfirmed()}
         onClose={() => setConfirm(null)}
       />
+    </div>
+  );
+}
+
+/** A compass rose that turns with the camera, so N always points north (-Z) on screen. */
+function Compass({ viewer }: { viewer: Viewer }) {
+  const rose = useRef<HTMLDivElement>(null);
+  const [facing, setFacing] = useState('');
+  useEffect(() => {
+    const turn = (view: ViewState) => {
+      const heading = azimuth(view.position, view.target);
+      if (heading !== null && rose.current) rose.current.style.setProperty('--heading', `${-heading}deg`);
+      return heading;
+    };
+    const settle = (view: ViewState) => {
+      const heading = turn(view);
+      setFacing(heading === null ? 'Looking straight down or up' : `Facing ${compassPoint(heading)}, ${Math.round(heading)}°`);
+    };
+    settle(viewer.getView());
+    const offs = [viewer.on('camera-move', turn), viewer.on('view-change', settle)];
+    return () => offs.forEach((off) => off());
+  }, [viewer]);
+  return (
+    <div className="glass compass" role="img" aria-label={facing} title={facing}>
+      <div ref={rose} className="compass-rose" aria-hidden="true">
+        <span className="compass-n">N</span>
+        <span className="compass-e">E</span>
+        <span className="compass-s">S</span>
+        <span className="compass-w">W</span>
+      </div>
     </div>
   );
 }

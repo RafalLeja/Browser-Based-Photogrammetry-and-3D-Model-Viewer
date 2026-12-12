@@ -1,5 +1,6 @@
 export { createViewer } from './viewer';
 export { isViewState, mirrorView, subjectCrop } from './measure';
+export { azimuth, compassPoint } from './geometry';
 export { LENGTH_UNITS, formatAngle, formatArea, formatLength, formatQuantity, formatVolume, parseLength, scaleFromKnownLength } from './units';
 export type * from './types';
 export {

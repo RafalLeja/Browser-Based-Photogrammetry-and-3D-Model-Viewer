@@ -178,6 +178,40 @@ test('a clip box keeps part of the model, or cuts it away, and gives its size', 
   await expect(page.getByLabel('Height: to')).toHaveValue('1');
 });
 
+test('view presets, orthographic, flying and the compass, with the camera kept in the address', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  const canvas = page.locator('.stage canvas');
+  await page.getByRole('tab', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: /^Top/ }).click();
+  await expect(page.getByRole('img', { name: 'Facing N, 0°' })).toBeVisible();
+  await expect(page).toHaveURL(/camera=/);
+  await page.getByRole('button', { name: /^Right/ }).click();
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible();
+
+  const perspective = await canvas.screenshot();
+  await page.getByRole('button', { name: 'Orthographic' }).click();
+  await expect(page.getByRole('button', { name: 'Orthographic' })).toHaveAttribute('aria-pressed', 'true');
+  expect((await canvas.screenshot()).equals(perspective)).toBe(false);
+
+  await page.getByRole('group', { name: 'Navigation' }).getByRole('button', { name: 'Fly' }).click();
+  await expect(page.getByRole('button', { name: 'Orthographic' })).toBeDisabled();
+  const before = page.url();
+  await page.keyboard.down('w');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('w');
+  await expect.poll(() => page.url()).not.toBe(before);
+  await page.keyboard.press('d'); // a fly key, so it must not switch the dimensions on
+  await expect(page.getByRole('button', { name: /^Dimensions/ })).toHaveAttribute('aria-pressed', 'false');
+
+  await page.getByRole('group', { name: 'Navigation' }).getByRole('button', { name: 'Orbit' }).click();
+  await page.getByRole('button', { name: /^Right/ }).click();
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible();
+  await page.reload();
+  await waitForModel(page);
+  await expect(page.getByRole('img', { name: 'Facing W, 270°' })).toBeVisible(); // the camera from the address
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);
