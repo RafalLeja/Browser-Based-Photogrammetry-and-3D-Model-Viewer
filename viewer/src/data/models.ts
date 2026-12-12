@@ -29,7 +29,8 @@ export const MODELS: Record<string, ModelItem> = {
     date: 'COLMAP Reconstruction',
     tags: ['NATURAL HISTORY', 'PLY'],
     url: `${BASE}models/eagle-dense.ply`,
-    options: { up: [0.2014, -0.6971, -0.6881] },
+    // A scan has no real size until someone calibrates it with a known length.
+    options: { up: [0.2014, -0.6971, -0.6881], unitScale: null },
     hiddenInGallery: false,
     thumbnail: `${BASE}thumbnails/eagle.jpg`,
   },
