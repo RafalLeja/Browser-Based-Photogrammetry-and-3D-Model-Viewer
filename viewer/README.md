@@ -42,7 +42,9 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.setAutoRotate(on)` | implemented: one turn in 30 seconds, pauses while the user drags | W02 |
 | `viewer.setLighting(update)` | implemented | W01 |
 | `viewer.setEnvironment(options)` | partial: presets `studio` and `outdoor` missing | W06 |
-| `viewer.enableMeasure(on)` | stub: stores the flag and logs a warning | W04 |
+| `viewer.enableMeasure(on, tool?)` | implemented: `'distance'` (2 clicks: straight line, plus the path over the surface where longer), `'angle'` (3 clicks, corner 2nd), `'height'` (2 clicks: vertical, level, slope) | W06 |
+| `viewer.clearMeasurements()` | implemented; `load()` does it too | W06 |
+| `viewer.setUnits(units)` / `viewer.units` | implemented: `scale` is metres per model unit (`null` until a scan is calibrated), `unit` is `'auto'`, `'mm'`, `'cm'` or `'m'` | W06 |
 | `viewer.addPin(pin)` / `viewer.removePin(id)` | stub: stores the pin and logs a warning, draws nothing | W05 |
 | `viewer.on(type, handler)` | implemented, returns an unsubscribe function | W01 |
 | `viewer.dispose()` | implemented, a second call does nothing | W01 |
@@ -55,6 +57,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `ViewerOptions.environment` | `EnvironmentOptions`, default `{ preset: 'room' }` | implemented | W01 |
 | `LoadOptions.format` | `'gltf' \| 'ply'`, default from the URL path: `.ply` is `'ply'`, anything else `'gltf'`. Needed for `blob:` URLs | implemented | W03 |
 | `LoadOptions.up` | `Vec3`, the model's up direction in its own coordinates; the viewer turns the model so it points up | implemented | W03 |
+| `LoadOptions.unitScale` | `number \| null`, metres per model unit, default 1 (glTF metres); `null` for a scan of unknown size | implemented | W06 |
 | `LoadOptions.headers` | `Record<string, string>`, sent with the request, for example `Authorization` | implemented | W02 |
 | `LoadOptions.withCredentials` | `boolean`, sends cookies to another origin | implemented | W02 |
 | `LightingUpdate.exposure` | `number` | implemented | W01 |
@@ -74,7 +77,10 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `progress` | `{ url, loaded, total }`, `total` is `null` when the size is unknown or cannot be trusted | implemented | W01 |
 | `loaded` | `{ url, triangles, size, center }` | implemented | W01 |
 | `error` | `{ code, message, httpStatus?, cause? }`, `code` is `'load'`, `'environment'` or `'device-lost'` | implemented; `code` and `httpStatus` added in W02 | W01, W02 |
-| `measure` | `{ start, end, distance }` | not emitted yet | W04 |
+| `measure` | `{ start, end, distance, surfaceDistance }`, model units; `surfaceDistance` is `null` on a point cloud | implemented | W06 |
+| `angle` | `{ points, degrees }`, the corner is `points[1]` | implemented | W06 |
+| `height` | `{ start, end, height, run, slope }`, model units, `slope` in degrees | implemented | W06 |
+| `pending` | `{ tool, points }`: clicks so far of an unfinished measurement, 0 when none | implemented | W06 |
 | `pin-click` | `{ id }` | not emitted yet | W05 |
 
 ### Behaviour to rely on
