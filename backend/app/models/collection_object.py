@@ -30,6 +30,11 @@ class CollectionObject(Base):
     unit_scale: Mapped[float | None] = mapped_column(Float, nullable=True)
     # The cameras and dates read from the photos' EXIF: {"photos", "devices": [{"name", "photos"}], "first", "last"}.
     capture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Where each photo was taken, in the model's frame (the pipeline's manifest): {"folder": the upload,
+    # "poses": [{"name", "position", "rotation", "fov", "aspect"}]}. None without COLMAP's cameras.
+    photos: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The photos may show people or rooms: visitors see them only when a curator allows it.
+    photos_public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     triangles: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)

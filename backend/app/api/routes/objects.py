@@ -9,10 +9,11 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select, update
 
 from app.api.deps import Curator, Db, OptionalUser, SettingsDep, client_ip
-from app.api.serialize import object_out
+from app.api.serialize import API, object_out
 from app.database.base import utcnow
 from app.models import CollectionObject, Job
-from app.schemas.object import OPEN_LICENSES, ObjectOut, ObjectPage, ObjectPatch, TagCount, stored_record
+from app.schemas.object import OPEN_LICENSES, ObjectOut, ObjectPage, ObjectPatch, PhotoPose, TagCount, stored_record
+from app.services.capture import strip_metadata
 from app.services.files import is_sample, owned_folder, resolve
 from app.services.photos import sniff
 
@@ -103,7 +104,7 @@ def update_object(object_id: int, body: ObjectPatch, db: Db, _: Curator) -> Obje
     if obj is None:
         raise HTTPException(status_code=404, detail="Object not found.")
     for field, value in body.model_dump(exclude_unset=True).items():
-        if value is None and field in ("title", "description", "tags"):
+        if value is None and field in ("title", "description", "tags", "photos_public"):
             continue  # These are never empty: null means "leave as is".
         setattr(obj, field, stored_record(value) if field == "record" else value)
     obj.updated_at = utcnow()
@@ -169,6 +170,42 @@ def download_model(object_id: int, request: Request, db: Db, user: OptionalUser,
         raise HTTPException(status_code=404, detail="The model file is missing.")
     slug = re.sub(r"[^a-z0-9]+", "-", obj.title.lower()).strip("-") or f"object-{obj.id}"
     return FileResponse(path, filename=f"{slug}{path.suffix}", media_type="application/octet-stream")
+
+
+def with_photos(db: Db, object_id: int, user: OptionalUser) -> CollectionObject:
+    obj = get_visible(db, object_id, user)
+    if user is None and not obj.photos_public:
+        raise HTTPException(status_code=403, detail="The photos of this object are shown to staff only.")
+    return obj
+
+
+@router.get("/{object_id}/photos", response_model=list[PhotoPose])
+def list_photos(object_id: int, db: Db, user: OptionalUser) -> list[PhotoPose]:
+    """Where each photo was taken, in the model's frame, so the viewer can show it in place."""
+    obj = with_photos(db, object_id, user)
+    poses = (obj.photos or {}).get("poses", [])
+    return [PhotoPose(url=f"{API}/objects/{obj.id}/photos/{pose['name']}", **pose) for pose in poses]
+
+
+@router.get("/{object_id}/photos/{name}")
+def get_photo(object_id: int, name: str, request: Request, db: Db, user: OptionalUser, settings: SettingsDep) -> Response:
+    """One photo, without its metadata: no GPS, and unrotated, as COLMAP saw it."""
+    photos = with_photos(db, object_id, user).photos or {}
+    folder = Path(photos.get("folder", ""))
+    if name not in {pose["name"] for pose in photos.get("poses", [])} or not owned_folder(settings, folder):
+        raise HTTPException(status_code=404, detail="No such photo.")
+    path = folder / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="The photo file is missing.")
+    stat = path.stat()
+    headers = {"ETag": f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"', "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    try:
+        body = strip_metadata(path.read_bytes())
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail="The photo cannot be read.") from error
+    return Response(body, media_type="image/png" if path.suffix == ".png" else "image/jpeg", headers=headers)
 
 
 @router.post("/{object_id}/visit", status_code=204)

@@ -36,6 +36,8 @@ def object_out(db: Session, obj: CollectionObject) -> ObjectOut:
         # Objects from before unit_scale: real dimensions meant a model in metres.
         unit_scale=obj.unit_scale if obj.unit_scale is not None else (1.0 if obj.dimensions_mm else None),
         capture=obj.capture,
+        photo_count=len((obj.photos or {}).get("poses", [])),
+        photos_public=bool(obj.photos_public),
         triangles=obj.triangles,
         file_size=obj.file_size,
         thumbnail_url=f"{API}/objects/{obj.id}/thumbnail?v={version}" if obj.thumbnail_path else None,

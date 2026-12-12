@@ -10,6 +10,7 @@ from photogrammetry_lib.postprocess import (
     Cameras,
     Mesh,
     auto_crop,
+    cameras_from_sparse,
     convergence_point,
     crop_cylinder,
     decimate,
@@ -18,6 +19,7 @@ from photogrammetry_lib.postprocess import (
     main,
     mean_camera_up,
     orient_up,
+    photo_poses,
     ply_vertex_count,
     poisson_depth,
     postprocess,
@@ -420,3 +422,31 @@ def test_the_manifest_frame_puts_colmaps_points_where_the_model_is(tmp_path: Pat
     np.testing.assert_allclose(moved.min(axis=0), manifest["bounds"][0], atol=1e-9)
     np.testing.assert_allclose(moved.max(axis=0), manifest["bounds"][1], atol=1e-9)
     assert manifest["bounds"][0][1] == pytest.approx(0, abs=1e-9)  # on the ground
+
+
+def test_photo_poses_place_each_camera_in_the_models_frame_as_a_threejs_camera() -> None:
+    turn = rotation_between(np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]))  # COLMAP +Z -> model +X
+    world_to_camera = rotation_between(np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.6, 0.8])).T  # looks along (0, .6, .8)
+    cameras = Cameras(
+        np.array([world_to_camera]), np.array([[1.0, 2.0, 3.0]]), names=("0001.jpg",), lenses=np.array([[50.0, 1.5]])
+    )
+    frame = {"rotation": turn.tolist(), "scale": 2.0, "translation": [0.0, 1.0, 0.0]}
+    (pose,) = photo_poses(cameras, frame)
+    np.testing.assert_allclose(pose["position"], 2 * turn @ [1.0, 2.0, 3.0] + [0, 1, 0], atol=1e-6)
+    basis = np.reshape(pose["rotation"], (3, 3))
+    np.testing.assert_allclose(-basis[:, 2], turn @ [0.0, 0.6, 0.8], atol=1e-6)  # three.js looks down -Z
+    np.testing.assert_allclose(basis[:, 1], turn @ -world_to_camera[1], atol=1e-6)  # COLMAP's +Y is down
+    assert np.linalg.det(basis) == pytest.approx(1)
+    assert (pose["name"], pose["fov"], pose["aspect"]) == ("0001.jpg", 50.0, 1.5)
+    assert photo_poses(Cameras(np.zeros((0, 3, 3)), np.zeros((0, 3))), frame) == []
+
+
+def test_the_sparse_model_gives_each_photo_its_name_and_field_of_view(tmp_path: Path) -> None:
+    pycolmap = pytest.importorskip("pycolmap")
+    reconstruction = pycolmap.Reconstruction()
+    reconstruction.add_camera_with_trivial_rig(pycolmap.Camera(model="PINHOLE", width=400, height=300, params=[320, 300, 200, 150], camera_id=1))
+    reconstruction.add_image_with_trivial_frame(pycolmap.Image(name="0007.jpg", points2D=[], camera_id=1, image_id=1), pycolmap.Rigid3d())
+    reconstruction.write(str(tmp_path))
+    cameras = cameras_from_sparse(tmp_path)
+    assert cameras.names == ("0007.jpg",)
+    np.testing.assert_allclose(cameras.lenses, [[np.degrees(2 * np.arctan(150 / 300)), 4 / 3]])

@@ -174,6 +174,8 @@ class Cameras:
     # COLMAP's sparse points: they show the floor even when the object's outlines kept it out of
     # the dense cloud, and so the mesh.
     points: np.ndarray | None = None
+    names: tuple[str, ...] = ()  # the photos' file names, one per camera
+    lenses: np.ndarray | None = None  # (K, 2): vertical field of view in degrees, width / height
 
     @property
     def directions(self) -> np.ndarray:
@@ -185,14 +187,42 @@ def cameras_from_sparse(sparse_dir: Path) -> Cameras:
     import pycolmap
 
     reconstruction = pycolmap.Reconstruction(str(sparse_dir))
-    rotations, centers = [], []
+    rotations, centers, names, lenses = [], [], [], []
     for image in reconstruction.images.values():
         pose = image.cam_from_world() if callable(image.cam_from_world) else image.cam_from_world
         rotation = np.asarray(pose.rotation.matrix())
         rotations.append(rotation)
         centers.append(-rotation.T @ np.asarray(pose.translation))
+        camera = reconstruction.cameras[image.camera_id]
+        names.append(image.name)
+        lenses.append((np.degrees(2 * np.arctan(camera.height / (2 * camera.focal_length_y))), camera.width / camera.height))
     points = np.array([point.xyz for point in reconstruction.points3D.values()]).reshape(-1, 3)
-    return Cameras(np.array(rotations), np.array(centers), points)
+    return Cameras(np.array(rotations), np.array(centers), points, tuple(names), np.array(lenses).reshape(-1, 2))
+
+
+# COLMAP's cameras look down +Z with +Y down the photo; three.js cameras look down -Z with +Y up.
+COLMAP_TO_THREE = np.diag([1.0, -1.0, -1.0])
+
+
+def photo_poses(cameras: Cameras, frame: dict) -> list[dict]:
+    """Where each photo was taken, in the model's frame (see the manifest's frame), for the viewer.
+
+    `rotation` is the three.js camera's orientation, row by row: its columns are the camera's right,
+    up and back directions. Lens distortion and an off-centre principal point are not corrected.
+    """
+    if cameras.lenses is None:
+        return []
+    rotation, scale, translation = np.asarray(frame["rotation"]), float(frame["scale"]), np.asarray(frame["translation"])
+    poses = []
+    for name, world_to_camera, center, (fov, aspect) in zip(cameras.names, cameras.rotations, cameras.centers, cameras.lenses, strict=True):
+        poses.append({
+            "name": name,
+            "position": [round(float(v), 6) for v in scale * rotation @ center + translation],
+            "rotation": [round(float(v), 6) for v in (rotation @ world_to_camera.T @ COLMAP_TO_THREE).ravel()],
+            "fov": round(float(fov), 4),
+            "aspect": round(float(aspect), 6),
+        })
+    return sorted(poses, key=lambda pose: pose["name"])
 
 
 def convergence_point(centers: np.ndarray, directions: np.ndarray) -> np.ndarray:
@@ -675,6 +705,8 @@ def main(argv: list[str] | None = None) -> None:
         # The outlines' fusion masks (photogrammetry.py's outline_dir), kept only when outlining worked.
         outlined=args.workspace is not None and (args.workspace / "masks").is_dir(),
     )
+    if cameras is not None:
+        manifest["photos"] = photo_poses(cameras, manifest["frame"])  # the viewer shows each photo in place
     kind = "a photo texture" if manifest["textured"] else "vertex colours"
     print(f"Wrote {args.output}: {manifest['triangles']:,} triangles with {kind}, {manifest['file_size'] / 1e6:.1f} MB")
     if args.json:

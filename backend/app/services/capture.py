@@ -92,3 +92,43 @@ def capture_summary(photos: list[Path]) -> dict | None:
         "first": min(times, default=None),
         "last": max(times, default=None),
     }
+
+
+# Kept: JFIF (APP0), the colour profile (APP2) and Adobe's colour transform (APP14). Everything else
+# before the image data goes: EXIF with GPS and orientation (APP1), XMP, IPTC (APP13), comments.
+KEPT_JPEG_SEGMENTS = {0xE0, 0xE2, 0xEE}
+DROPPED_PNG_CHUNKS = {b"eXIf", b"tEXt", b"iTXt", b"zTXt", b"tIME"}
+
+
+def strip_metadata(data: bytes) -> bytes:
+    """A JPEG or PNG without its metadata. Without the EXIF orientation a browser shows the pixels as
+    stored, which is how COLMAP read them. Raises ValueError on a file it cannot walk through."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        out, at = bytearray(data[:8]), 8
+        while at + 12 <= len(data):
+            length = struct.unpack(">I", data[at : at + 4])[0]
+            end = at + 12 + length
+            if end > len(data):
+                break
+            if data[at + 4 : at + 8] not in DROPPED_PNG_CHUNKS:
+                out += data[at:end]
+            at = end
+        if not out.endswith(b"IEND\xaeB`\x82"):
+            raise ValueError("a broken PNG")
+        return bytes(out)
+    if not data.startswith(b"\xff\xd8"):
+        raise ValueError("not a JPEG or PNG")
+    out, at = bytearray(data[:2]), 2
+    while at + 4 <= len(data) and data[at] == 0xFF:
+        marker = data[at + 1]
+        if marker == 0xFF:  # fill byte
+            at += 1
+            continue
+        if marker == 0xDA:  # the image data starts: the rest is kept as it is
+            return bytes(out + data[at:])
+        end = at + 2 + struct.unpack(">H", data[at + 2 : at + 4])[0]
+        metadata = 0xE0 <= marker <= 0xEF or marker == 0xFE
+        if not metadata or marker in KEPT_JPEG_SEGMENTS:
+            out += data[at:end]
+        at = end
+    raise ValueError("a broken JPEG")

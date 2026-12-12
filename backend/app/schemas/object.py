@@ -152,6 +152,8 @@ class ObjectOut(BaseModel):
     # Metres per model unit; null when the real size is not known yet.
     unit_scale: float | None
     capture: CaptureOut | None
+    photo_count: int  # photos with a known camera position; see GET /objects/{id}/photos
+    photos_public: bool
     triangles: int | None
     file_size: int | None
     thumbnail_url: str | None
@@ -181,6 +183,16 @@ class ObjectPatch(BaseModel):
     record: ObjectRecord | None = None
     license: License | None = None
     alt_text: CleanStr | None = Field(default=None, max_length=1000)
+    photos_public: bool | None = None
+
+
+class PhotoPose(BaseModel):
+    name: str
+    url: str
+    position: Vec3
+    rotation: list[float] = Field(min_length=9, max_length=9)  # the three.js camera's basis, row by row
+    fov: float  # vertical, in degrees
+    aspect: float
 
 
 class TagCount(BaseModel):

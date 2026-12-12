@@ -167,6 +167,8 @@ class JobContext:
             # Scaled to the height given at upload, the model is in metres; otherwise its scale is unknown.
             obj.unit_scale = 1.0 if manifest.get("dimensions_mm") else None
             obj.capture = capture_summary(sorted(self.input_dir.glob("*.jpg"))) if self.input_dir.is_dir() else None
+            poses = manifest.get("photos")
+            obj.photos = {"folder": str(self.input_dir), "poses": poses} if poses and not is_demo else None
             db.commit()
 
     def publish_splats(self, splat_path: str) -> None:
