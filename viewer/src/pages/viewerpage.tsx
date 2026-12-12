@@ -5,8 +5,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type Annotation, type SharedViewState } from '../api';
 import { useAuth } from '../auth';
-import { MEASURE_KINDS, measurementsToCsv, measurementsToDxf, measurementsToGeoJson } from '../index';
-import type { EnvironmentOptions, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
+import { MEASURE_KINDS, measurementsToCsv, measurementsToDxf, measurementsToGeoJson, profileToCsv, profileToDxf } from '../index';
+import type { EnvironmentOptions, InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, Pin, RenderMode, SectionAxis, Tool, Units, Vec3, Viewer, ViewState } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { ModelStage } from '../components/model-stage';
 import type { SplatControls } from '../components/splat-stage';
@@ -83,6 +83,7 @@ function DockButton(props: { icon: IconName; label: string; pressed?: boolean; d
 
 const SHORTCUTS: [string, string][] = [
   ['M', 'Measure a distance'],
+  ['I', 'Inspect a point'],
   ['N', 'Add a note (curators)'],
   ['S', 'Section plane on or off'],
   ['D', 'Overall dimensions on or off'],
@@ -130,6 +131,7 @@ export function ViewerPage() {
   const [measureKind, setMeasureKind] = useState<MeasureKind>('distance');
   const [measureProgress, setMeasureProgress] = useState(0);
   const [measureLabels, setMeasureLabels] = useState(true);
+  const [inspected, setInspected] = useState<{ point: InspectedPoint | null; held: boolean } | null>(null);
   const [activePin, setActivePin] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftPin | null>(null);
   const [noteFilter, setNoteFilter] = useState<NoteFilter>('all');
@@ -164,6 +166,7 @@ export function ViewerPage() {
     const offs = [
       viewer.on('measurements-change', ({ measurements: list }) => setMeasurements(list)),
       viewer.on('measure-progress', ({ points }) => setMeasureProgress(points)),
+      viewer.on('inspect', setInspected),
       viewer.on('tool-change', ({ tool: next }) => setToolState(next)),
       viewer.on('pin-click', ({ id: pinId }) => {
         if (pinId === 'draft') return;
@@ -279,6 +282,8 @@ export function ViewerPage() {
       setToolState(next);
       if (next === 'measure') setTab('measure');
       if (next === 'annotate') setTab('notes');
+      if (next === 'inspect') setTab('inspect');
+      setInspected(null);
     },
     [viewer],
   );
@@ -318,8 +323,9 @@ export function ViewerPage() {
       const target = event.target as HTMLElement;
       if (event.metaKey || event.ctrlKey || event.altKey || target.closest('input, textarea, select, [contenteditable], dialog')) return;
       const key = event.key.toLowerCase();
-      if (photoreal && ['m', 'n', 's', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
+      if (photoreal && ['m', 'n', 'i', 's', 'd', '1', '2', '3', '4'].includes(key)) return; // tools of the mesh view
       if (key === 'm') setTool(tool === 'measure' ? 'orbit' : 'measure');
+      else if (key === 'i') setTool(tool === 'inspect' ? 'orbit' : 'inspect');
       else if (key === 'n' && curator) setTool(tool === 'annotate' ? 'orbit' : 'annotate');
       else if (key === 'r') resetView();
       else if (key === 'f') toggleFullscreen();
@@ -391,6 +397,18 @@ export function ViewerPage() {
           ? [measurementsToDxf(measurements, units), 'image/vnd.dxf']
           : [measurementsToGeoJson(measurements, units), 'application/geo+json'];
     save(new Blob([text], { type }), format);
+  }
+
+  /** The cross-section under each profile line, worked out again only when the measurements change. */
+  const profiles = useMemo(
+    () => Object.fromEntries(measurements.filter((m) => m.kind === 'profile' && viewer).map((m) => [m.id, viewer!.sectionProfile(m.world[0], m.world[1])])),
+    [viewer, measurements],
+  );
+
+  function exportProfile(id: string, format: 'csv' | 'dxf') {
+    const units: Units = { scale: object.data?.unit_scale ?? null, unit: lengthUnit };
+    const segments = profiles[id] ?? [];
+    save(new Blob([format === 'csv' ? profileToCsv(segments, units) : profileToDxf(segments, units)], { type: format === 'csv' ? 'text/csv' : 'image/vnd.dxf' }), format);
   }
 
   /** Saves metres per model unit, with the overall dimensions it gives; null forgets both. */
@@ -507,7 +525,13 @@ export function ViewerPage() {
   const data = object.data;
   const units: Units = { scale: data?.unit_scale ?? null, unit: lengthUnit };
   const hint =
-    tool === 'measure' ? `${MEASURE_KINDS.find((k) => k.value === measureKind)?.hint ?? ''} · Esc to stop` : tool === 'annotate' ? 'Click the surface to place a note · Esc to stop' : null;
+    tool === 'measure'
+      ? `${MEASURE_KINDS.find((k) => k.value === measureKind)?.hint ?? ''} · Esc to stop`
+      : tool === 'annotate'
+        ? 'Click the surface to place a note · Esc to stop'
+        : tool === 'inspect'
+          ? 'Point at the surface to read it · click holds the point · Esc to stop'
+          : null;
   const cite = data ? citation(data, `${location.origin}/objects/${data.id}`) : null;
 
   return (
@@ -629,6 +653,7 @@ export function ViewerPage() {
         <div className="glass dock" role="toolbar" aria-label="Viewer tools">
           <DockButton icon="orbit" label="Orbit" pressed={tool === 'orbit'} onClick={() => setTool('orbit')} disabled={!info} />
           <DockButton icon="ruler" label="Measure" shortcut="M" pressed={tool === 'measure'} onClick={() => setTool(tool === 'measure' ? 'orbit' : 'measure')} disabled={!info || Boolean(photoreal)} />
+          <DockButton icon="scan" label="Inspect a point" shortcut="I" pressed={tool === 'inspect'} onClick={() => setTool(tool === 'inspect' ? 'orbit' : 'inspect')} disabled={!info || Boolean(photoreal)} />
           {curator ? (
             <DockButton icon="pin" label="Add note" shortcut="N" pressed={tool === 'annotate'} onClick={() => setTool(tool === 'annotate' ? 'orbit' : 'annotate')} disabled={!info || Boolean(photoreal)} />
           ) : null}
@@ -749,6 +774,8 @@ export function ViewerPage() {
               onFocus={(mid) => viewer?.focusMeasurement(mid)}
               onRemove={(mid) => viewer?.removeMeasurement(mid)}
               onExport={exportMeasurements}
+              profiles={profiles}
+              onExportProfile={exportProfile}
               size={info?.size ?? null}
               onUnit={(unit) => {
                 setLengthUnit(unit);
@@ -785,6 +812,9 @@ export function ViewerPage() {
               units={units}
               onRenderMode={setRenderMode}
               onDimensions={setDimensions}
+              inspecting={tool === 'inspect'}
+              inspected={inspected}
+              onInspect={() => setTool(tool === 'inspect' ? 'orbit' : 'inspect')}
             />
           )}
         </div>

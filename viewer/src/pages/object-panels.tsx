@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Annotation, CollectionObject, EnvironmentName, LicenseKey, NoteCategory, NoteFields, ObjectPatch, Severity } from '../api';
-import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, scaleFromKnownLength } from '../index';
-import type { LengthUnit, MeasureKind, Measurement, ModelInfo, RenderMode, RendererBackend, Units, Vec3 } from '../index';
+import { LENGTH_UNITS, MEASURE_KINDS, MIN_POINTS, POINTS_NEEDED, formatQuantity, formatResult, measurementLabel, parseLength, profileBounds, scaleFromKnownLength } from '../index';
+import type { InspectedPoint, LengthUnit, MeasureKind, Measurement, ModelInfo, ProfileSegment, RenderMode, RendererBackend, Units, Vec3 } from '../index';
 import { Icon, type IconName } from '../components/icon';
 import { Dialog, Notice } from '../components/ui';
 import { formatBytes, formatCount, formatDimensions, formatRelative } from '../lib/format';
@@ -528,6 +528,7 @@ const KIND_ICONS: Record<MeasureKind, IconName> = {
   circle: 'sphere',
   point: 'pin',
   azimuth: 'compass',
+  profile: 'columns',
 };
 
 export function MeasurePanel(props: {
@@ -552,6 +553,9 @@ export function MeasurePanel(props: {
   onFocus: (id: string) => void;
   onRemove: (id: string) => void;
   onExport: (format: MeasureExport) => void;
+  /** The cross-section of each 'profile' measurement, by id. */
+  profiles: Record<string, ProfileSegment[]>;
+  onExportProfile: (id: string, format: 'csv' | 'dxf') => void;
 }) {
   const { measurements, units, kind, progress } = props;
   const latest = measurements.at(-1);
@@ -622,6 +626,9 @@ export function MeasurePanel(props: {
                   ))}
                 </dl>
               ) : null}
+              {m.kind === 'profile' ? (
+                <ProfileChart segments={props.profiles[m.id] ?? []} units={units} label={`Profile ${index + 1}`} onExport={(format) => props.onExportProfile(m.id, format)} />
+              ) : null}
             </div>
             <div className="row">
               <button type="button" className="icon-btn" style={{ width: 34, height: 34 }} aria-label={`Show measurement ${index + 1}`} title="Show" onClick={() => props.onFocus(m.id)}>
@@ -654,6 +661,46 @@ export function MeasurePanel(props: {
       ) : null}
       {props.onScale ? <RealSizeForm measurements={measurements} units={units} size={props.size} onScale={props.onScale} /> : null}
     </>
+  );
+}
+
+/**
+ * A cross-section drawn to scale: distance along the line across, height up, both in the same
+ * units so slopes look as steep as they are.
+ */
+function ProfileChart(props: { segments: ProfileSegment[]; units: Units; label: string; onExport: (format: 'csv' | 'dxf') => void }) {
+  const bounds = profileBounds(props.segments);
+  if (!bounds) return <p className="muted small">The line misses the surface.</p>;
+  const width = Math.max(bounds.t1 - bounds.t0, 1e-9);
+  const height = Math.max(bounds.y1 - bounds.y0, width / 50); // a flat profile still gets a visible band
+  const pad = width * 0.04;
+  const length = (value: number) => formatQuantity(value, 'length', props.units);
+  // y is flipped: SVG grows down, heights grow up.
+  const path = props.segments.map((s) => `M${s.t0 - bounds.t0} ${bounds.y1 - s.y0}L${s.t1 - bounds.t0} ${bounds.y1 - s.y1}`).join('');
+  return (
+    <figure className="profile">
+      <svg
+        role="img"
+        aria-label={`${props.label}: ${length(bounds.t1 - bounds.t0)} long, heights from ${length(bounds.y0)} to ${length(bounds.y1)}`}
+        viewBox={`${-pad} ${-pad - (height - (bounds.y1 - bounds.y0)) / 2} ${width + 2 * pad} ${height + 2 * pad}`}
+        preserveAspectRatio="xMidYMid meet"
+      >
+        <path d={path} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <figcaption className="row row-between">
+        <span className="muted small">
+          {length(bounds.t1 - bounds.t0)} across · {length(bounds.y1 - bounds.y0)} high
+        </span>
+        <span className="row">
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('csv')} title="Distance and height, for spreadsheets" aria-label={`Save ${props.label.toLowerCase()} as CSV`}>
+            <Icon name="download" /> CSV
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={() => props.onExport('dxf')} title="The section as a CAD drawing" aria-label={`Save ${props.label.toLowerCase()} as DXF`}>
+            DXF
+          </button>
+        </span>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -851,6 +898,9 @@ export function InspectPanel(props: {
   units: Units;
   onRenderMode: (mode: RenderMode) => void;
   onDimensions: (on: boolean) => void;
+  inspecting: boolean;
+  inspected: { point: InspectedPoint | null; held: boolean } | null;
+  onInspect: () => void;
 }) {
   const { info } = props;
   const stats = info?.stats;
@@ -879,6 +929,12 @@ export function InspectPanel(props: {
           <input type="checkbox" checked={props.dimensions} onChange={(event) => props.onDimensions(event.target.checked)} disabled={!info} />
           Show overall dimensions
         </label>
+      </Section>
+      <Section title="Point">
+        <button type="button" className="btn btn-sm" aria-pressed={props.inspecting} onClick={props.onInspect} disabled={!info || points}>
+          <Icon name="scan" /> {props.inspecting ? 'Inspecting…' : 'Inspect a point'}
+        </button>
+        {props.inspecting ? <PointReadout inspected={props.inspected} units={props.units} /> : <p className="muted small">Read the position, direction and colour of any point of the surface.</p>}
       </Section>
       <Section title="Model">
         <dl className="facts">
@@ -919,6 +975,69 @@ export function InspectPanel(props: {
           File: {formatBytes(props.object.file_size)}, {props.object.model_format === 'ply' ? 'PLY' : 'glTF binary'}.
         </p>
       </Section>
+    </>
+  );
+}
+
+/**
+ * What the point inspector reads. Coordinates use the frame of the saved measurements: x east,
+ * y north, z up, from the centre of the model.
+ */
+function PointReadout(props: { inspected: { point: InspectedPoint | null; held: boolean } | null; units: Units }) {
+  const point = props.inspected?.point;
+  const [copied, setCopied] = useState(false);
+  if (!point) return <p className="muted small">Point at the surface. A click holds the point; another click lets it go.</p>;
+  const [x, y, z] = point.world;
+  const east = [x, -z, y]; // Y up, -Z north in the viewer; x east, y north, z up here
+  const [nx, ny, nz] = point.normal;
+  const length = (value: number) => formatQuantity(value, 'length', props.units);
+  const k = props.units.scale ?? 1;
+  const text = east.map((v) => (v * k).toFixed(4)).join(', ');
+  const slope = Math.round((Math.acos(Math.min(1, Math.abs(ny))) * 180) / Math.PI);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // The browser refused; the numbers are on screen.
+    }
+  }
+  return (
+    <>
+      <dl className="facts" aria-live="polite">
+        {(['x (east)', 'y (north)', 'z (up)'] as const).map((name, i) => (
+          <div key={name} className="fact">
+            <dt>{name}</dt>
+            <dd>{length(east[i])}</dd>
+          </div>
+        ))}
+        <div className="fact">
+          <dt>Faces</dt>
+          <dd>
+            {nx.toFixed(2)}, {(-nz).toFixed(2)}, {ny.toFixed(2)} · {slope}° from flat
+          </dd>
+        </div>
+        <div className="fact">
+          <dt>Colour</dt>
+          <dd>
+            {point.color ? (
+              <span className="row">
+                <span className="swatch" style={{ background: point.color }} aria-hidden="true" />
+                {point.color}
+              </span>
+            ) : (
+              'None'
+            )}
+          </dd>
+        </div>
+      </dl>
+      <div className="row">
+        <span className="muted small">{props.inspected?.held ? 'Held. Click again to let go.' : 'Click to hold this point.'}</span>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={copy} title={`x, y, z in ${props.units.scale === null ? 'model units' : 'metres'}`}>
+          <Icon name="copy" /> {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
     </>
   );
 }

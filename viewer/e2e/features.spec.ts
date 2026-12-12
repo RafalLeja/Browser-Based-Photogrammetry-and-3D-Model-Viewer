@@ -128,6 +128,34 @@ test('the measuring tools: path, angle, area, circle, point and bearing, saved a
   await expect(values).toHaveCount(5);
 });
 
+test('a section profile is drawn to scale and the point inspector reads the surface', async ({ page, request }) => {
+  await page.goto(`/objects/${await helmetId(request)}`);
+  await waitForModel(page);
+  await page.getByRole('tab', { name: 'Measure' }).click();
+  const box = (await page.locator('.stage canvas').boundingBox())!;
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+
+  await page.getByRole('group', { name: 'What to measure' }).getByRole('button', { name: 'Profile', exact: true }).click();
+  await page.mouse.click(cx - 60, cy);
+  await page.mouse.click(cx + 60, cy);
+  await expect(page.locator('.measure-value')).toHaveCount(1);
+  await expect(page.locator('.profile > svg > path')).toHaveAttribute('d', /^M/);
+  await expect(page.getByRole('img', { name: /^Profile 1: .* long, heights from / })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save profile 1 as CSV' }).click();
+  expect((await download).suggestedFilename()).toBe('damaged-helmet.csv');
+
+  await page.getByRole('button', { name: /^Inspect a point/ }).first().click();
+  await expect(page.getByRole('tab', { name: 'Inspect' })).toHaveAttribute('aria-selected', 'true');
+  await page.mouse.move(cx, cy);
+  await expect(page.getByText('z (up)')).toBeVisible();
+  await expect(page.locator('.facts').first()).toContainText(/#[0-9a-f]{6}/);
+  await page.mouse.click(cx, cy);
+  await expect(page.getByText('Held. Click again to let go.')).toBeVisible();
+  await page.mouse.move(cx + 80, cy + 40); // a held point stays put
+  await expect(page.getByText('Held. Click again to let go.')).toBeVisible();
+});
+
 test('raking light lowers the key light and offers a sweep', async ({ page, request }) => {
   await page.goto(`/objects/${await helmetId(request)}`);
   await waitForModel(page);

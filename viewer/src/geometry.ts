@@ -130,6 +130,25 @@ export function azimuth(from: Vec3, to: Vec3): number | null {
   return (degrees + 360) % 360;
 }
 
+/**
+ * Where a triangle crosses a plane (through `origin`, facing `normal`): the segment between the two
+ * crossings, or null when the triangle lies on one side.
+ */
+export function sliceTriangle(p0: Vec3, p1: Vec3, p2: Vec3, origin: Vec3, normal: Vec3): [Vec3, Vec3] | null {
+  const points = [p0, p1, p2];
+  const side = points.map((p) => dot(sub(p, origin), normal));
+  const crossings: Vec3[] = [];
+  for (let i = 0; i < 3; i++) {
+    const j = (i + 1) % 3;
+    const [a, b] = [side[i], side[j]];
+    if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) {
+      const t = a / (a - b);
+      crossings.push(add(points[i], times(sub(points[j], points[i]), t)));
+    }
+  }
+  return crossings.length === 2 ? [crossings[0], crossings[1]] : null;
+}
+
 /** The compass point nearest a bearing: N, NE, E, … */
 export function compassPoint(degrees: number): string {
   const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];

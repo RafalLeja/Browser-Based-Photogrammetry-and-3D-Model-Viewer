@@ -16,8 +16,8 @@ import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
 import { dimensionEdges, distance, easeInOutCubic, isViewState, lerpVec3, sectionPlane, subjectCrop } from './measure';
-import { centroid, pathLength } from './geometry';
-import { MIN_POINTS, POINTS_NEEDED, measureResults, measurementShapes, type MeasureShapes } from './measurements';
+import { centroid, pathLength, sliceTriangle } from './geometry';
+import { MIN_POINTS, POINTS_NEEDED, clipProfileSegment, measureResults, measurementShapes, type MeasureShapes } from './measurements';
 import { formatQuantity, METRES, type Units } from './units';
 import { disposeModel, measureModel, modelStats, orientUp, plyObject, prepareModel } from './model';
 import { Overlay, type MeasureView, type PinView, type ScreenPoint } from './overlay';
@@ -28,8 +28,10 @@ import type {
   EnvironmentPreset,
   LightingUpdate,
   LoadOptions,
+  InspectedPoint,
   MeasureKind,
   Measurement,
+  ProfileSegment,
   ModelInfo,
   Pin,
   RenderMode,
@@ -160,6 +162,9 @@ class ViewerImpl implements Viewer {
   private pending: Vec3[] = [];
   private hoverPoint: Vec3 | null = null;
   private showLabels = true;
+  private inspected: InspectedPoint | null = null;
+  private inspectHeld = false;
+  private readonly texturePixels = new WeakMap<THREE.Texture, ImageData | null>();
   private pointerDown: { x: number; y: number; time: number } | null = null;
   private hoverFrame = 0;
   private activePin: string | null = null;
@@ -563,6 +568,8 @@ class ViewerImpl implements Viewer {
     if (tool === this.currentTool) return;
     this.currentTool = tool;
     this.dropPending();
+    this.inspected = null;
+    this.inspectHeld = false;
     // The grab hand says "drag me"; a crosshair says "click a point".
     this.controls.cursorStyle = tool === 'orbit' ? 'grab' : 'auto';
     this.renderer.domElement.style.cursor = tool === 'orbit' ? '' : 'crosshair';
@@ -639,6 +646,38 @@ class ViewerImpl implements Viewer {
     const direction = this.camera.position.clone().sub(this.controls.target).normalize();
     const away = fitDistance(reach * 1.3, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect);
     this.setView({ position: toVec3(center.clone().addScaledVector(direction, away)), target: toVec3(center) }, options);
+  }
+
+  sectionProfile(start: Vec3, end: Vec3): ProfileSegment[] {
+    const along = new THREE.Vector3(end[0] - start[0], 0, end[2] - start[2]);
+    const length = along.length();
+    if (!this.model || !(length > 0)) return [];
+    along.divideScalar(length);
+    const normal = toVec3(new THREE.Vector3().crossVectors(along, new THREE.Vector3(0, 1, 0)));
+    const segments: ProfileSegment[] = [];
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    const t = (p: Vec3) => (p[0] - start[0]) * along.x + (p[2] - start[2]) * along.z;
+    this.model.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.helper) return;
+      const position = mesh.geometry.getAttribute('position');
+      const index = mesh.geometry.getIndex();
+      const count = index ? index.count : position.count;
+      for (let i = 0; i + 2 < count; i += 3) {
+        const [ia, ib, ic] = index ? [index.getX(i), index.getX(i + 1), index.getX(i + 2)] : [i, i + 1, i + 2];
+        a.fromBufferAttribute(position, ia).applyMatrix4(mesh.matrixWorld);
+        b.fromBufferAttribute(position, ib).applyMatrix4(mesh.matrixWorld);
+        c.fromBufferAttribute(position, ic).applyMatrix4(mesh.matrixWorld);
+        const piece = sliceTriangle(toVec3(a), toVec3(b), toVec3(c), start, normal);
+        if (!piece) continue;
+        // Only the part between the two clicked points.
+        const clipped = clipProfileSegment({ t0: t(piece[0]), y0: piece[0][1], t1: t(piece[1]), y1: piece[1][1] }, length);
+        if (clipped) segments.push(clipped);
+      }
+    });
+    return segments;
   }
 
   setMeasurementLabels(show: boolean): void {
@@ -915,6 +954,12 @@ class ViewerImpl implements Viewer {
       if (moved < CLICK_SLOP_PX && performance.now() - down.time < CLICK_MAX_MS) this.onClick(event);
     };
     const onMove = (event: PointerEvent) => {
+      if (this.currentTool === 'inspect' && !this.inspectHeld && !this.pointerDown) {
+        cancelAnimationFrame(this.hoverFrame);
+        const { clientX, clientY } = event;
+        this.hoverFrame = requestAnimationFrame(() => this.inspectAt(clientX, clientY));
+        return;
+      }
       if (this.currentTool !== 'measure' || this.pending.length === 0 || this.pointerDown) return;
       cancelAnimationFrame(this.hoverFrame);
       const { clientX, clientY } = event;
@@ -971,6 +1016,12 @@ class ViewerImpl implements Viewer {
   }
 
   private onClick(event: PointerEvent): void {
+    if (this.currentTool === 'inspect') {
+      // A click holds the point (to read or copy it); the next click lets it follow the pointer again.
+      this.inspectHeld = !this.inspectHeld;
+      this.inspectAt(event.clientX, event.clientY);
+      return;
+    }
     const hit = this.pick(event.clientX, event.clientY);
     if (!hit) return;
     const point = this.toModel(hit.point);
@@ -992,6 +1043,82 @@ class ViewerImpl implements Viewer {
     this.needsRender = true;
     if (this.pending.length >= POINTS_NEEDED[this.kind]) this.finishMeasurement();
     else this.emitter.emit('measure-progress', { kind: this.kind, points: this.pending.length });
+  }
+
+  /** Reads the surface under a screen point for the point inspector. */
+  private inspectAt(clientX: number, clientY: number): void {
+    const hit = this.pick(clientX, clientY);
+    if (!hit && this.inspectHeld) this.inspectHeld = false;
+    this.inspected = hit ? this.describeHit(hit) : null;
+    this.needsRender = true;
+    this.emitter.emit('inspect', { point: this.inspected ? { ...this.inspected } : null, held: this.inspectHeld });
+  }
+
+  private describeHit(hit: THREE.Intersection): InspectedPoint {
+    const normal = (hit.face?.normal ?? new THREE.Vector3(0, 1, 0)).clone().transformDirection(hit.object.matrixWorld);
+    if (normal.dot(this.raycaster.ray.direction) > 0) normal.negate(); // seen from behind
+    return { position: this.toModel(hit.point), world: toVec3(hit.point), normal: toVec3(normal), color: this.colorAt(hit) };
+  }
+
+  /** The surface colour at a hit: material colour × vertex colour × texture, in sRGB hex. */
+  private colorAt(hit: THREE.Intersection): string | null {
+    const mesh = hit.object as THREE.Mesh;
+    if (!mesh.isMesh || !hit.face) return null;
+    const own = this.ownMaterials.get(mesh) ?? mesh.material; // the model's own, not a render mode's
+    const material = (Array.isArray(own) ? own[hit.face.materialIndex] : own) as THREE.MeshStandardMaterial;
+    const color = material?.color ? material.color.clone() : new THREE.Color(1, 1, 1);
+    const geometry = mesh.geometry;
+    const colors = geometry.getAttribute('color');
+    if (colors) {
+      const position = geometry.getAttribute('position');
+      const { a, b, c } = hit.face;
+      const local = mesh.worldToLocal(hit.point.clone());
+      const weights = THREE.Triangle.getBarycoord(
+        local,
+        new THREE.Vector3().fromBufferAttribute(position, a),
+        new THREE.Vector3().fromBufferAttribute(position, b),
+        new THREE.Vector3().fromBufferAttribute(position, c),
+        new THREE.Vector3(),
+      );
+      if (weights) {
+        const vertex = (i: number) => new THREE.Color(colors.getX(i), colors.getY(i), colors.getZ(i));
+        color.multiply(vertex(a).multiplyScalar(weights.x).add(vertex(b).multiplyScalar(weights.y)).add(vertex(c).multiplyScalar(weights.z)));
+      }
+    }
+    const map = material?.map;
+    if (map && hit.uv) {
+      const texel = this.sampleTexture(map, hit.uv);
+      if (texel) color.multiply(texel);
+    }
+    return `#${color.getHexString()}`;
+  }
+
+  private sampleTexture(texture: THREE.Texture, uv: THREE.Vector2): THREE.Color | null {
+    let pixels = this.texturePixels.get(texture);
+    if (pixels === undefined) {
+      pixels = null;
+      const image = texture.image as CanvasImageSource & { width: number; height: number };
+      try {
+        if (image?.width && image?.height) {
+          // At most 1024 px wide: enough to read a colour, small enough to keep in memory.
+          const k = Math.min(1, 1024 / image.width);
+          const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * k)), Math.max(1, Math.round(image.height * k)));
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          context?.drawImage(image, 0, 0, canvas.width, canvas.height);
+          pixels = context?.getImageData(0, 0, canvas.width, canvas.height) ?? null;
+        }
+      } catch {
+        pixels = null; // A compressed (KTX2) texture has no pixels to read here.
+      }
+      this.texturePixels.set(texture, pixels);
+    }
+    if (!pixels) return null;
+    const uvCopy = uv.clone();
+    texture.transformUv(uvCopy);
+    const x = Math.min(pixels.width - 1, Math.max(0, Math.floor(uvCopy.x * pixels.width)));
+    const y = Math.min(pixels.height - 1, Math.max(0, Math.floor(uvCopy.y * pixels.height)));
+    const i = (y * pixels.width + x) * 4;
+    return new THREE.Color().setRGB(pixels.data[i] / 255, pixels.data[i + 1] / 255, pixels.data[i + 2] / 255, THREE.SRGBColorSpace);
   }
 
   /** Forgets the measurement in progress. */
@@ -1072,6 +1199,13 @@ class ViewerImpl implements Viewer {
       }
     }
     if (this.pending.length > 0) measures.push(...this.pendingViews());
+    if (this.currentTool === 'inspect' && this.inspected) {
+      const at = this.project(new THREE.Vector3(...this.inspected.world));
+      const k = this.currentUnits;
+      const [x, y, z] = this.inspected.world;
+      const label = [x, -z, y].map((v) => formatQuantity(v, 'length', k)).join(' · '); // east, north, up
+      measures.push({ id: 'inspect', a: at, b: at, label: this.showLabels ? label : '', line: false, pending: !this.inspectHeld });
+    }
     this.overlay.render(pins, measures);
   }
 

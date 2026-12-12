@@ -14,7 +14,7 @@ import {
   segmentLengths,
   triangleAngles,
 } from './geometry.ts'; // the extensions let Node tests load this module
-import type { MeasureKind, MeasureResult, Measurement, Vec3 } from './types';
+import type { MeasureKind, MeasureResult, Measurement, ProfileSegment, Vec3 } from './types';
 import { formatQuantity, type Units } from './units.ts';
 
 /** Points each tool takes; Infinity for the tools finished by hand (Enter or a double-click). */
@@ -23,6 +23,7 @@ export const POINTS_NEEDED: Record<MeasureKind, number> = {
   distance: 2,
   height: 2,
   azimuth: 2,
+  profile: 2,
   angle: 3,
   circle: 3,
   path: Number.POSITIVE_INFINITY,
@@ -41,6 +42,7 @@ export const MEASURE_KINDS: { value: MeasureKind; label: string; hint: string }[
   { value: 'circle', label: 'Circle', hint: 'Click three points on a rim or an arch: centre, radius and circumference.' },
   { value: 'point', label: 'Point', hint: 'Click a point to read its position.' },
   { value: 'azimuth', label: 'Bearing', hint: 'Click two points: the direction from the first to the second, clockwise from north.' },
+  { value: 'profile', label: 'Profile', hint: 'Click two points: the cross-section of the surface between them, drawn as a chart.' },
 ];
 
 const length = (name: string, value: number): MeasureResult => ({ name, value, quantity: 'length' });
@@ -91,6 +93,10 @@ export function measureResults(kind: MeasureKind, points: Vec3[]): { results: Me
       const bearing = azimuth(a, b);
       if (bearing === null) return null;
       return { results: [angle('Bearing', bearing), length('Horizontal', horizontalDistance(a, b)), length('Height difference', heightDifference(a, b))] };
+    }
+    case 'profile': {
+      if (!(horizontalDistance(a, b) > 0)) return null; // A vertical line has no cross-section to draw.
+      return { results: [length('Length', horizontalDistance(a, b)), length('Height difference', heightDifference(a, b))] };
     }
   }
 }
@@ -149,6 +155,8 @@ export function measurementShapes(m: Pick<Measurement, 'kind' | 'world' | 'cente
       const ring = circle ? chain(circlePoints(circle.center, circle.radius, circle.normal)) : [];
       return { lines: ring, labels: circle ? [{ at: circle.center, text: label }] : [], dots: circle ? [...p, circle.center] : p };
     }
+    case 'profile':
+      return { lines: [line(p[0], p[1], label)], labels: [], dots: p };
     case 'azimuth': {
       // A line pointing north from the first point, as long as the bearing line is across.
       const north: Vec3 = [p[0][0], p[0][1], p[0][2] - Math.max(horizontalDistance(p[0], p[1]), 1e-6)];
@@ -163,6 +171,45 @@ export function labelPoint(m: Pick<Measurement, 'kind' | 'world' | 'center' | 'r
   if (shapes.labels[0]) return shapes.labels[0].at;
   const first = shapes.lines[0];
   return first ? centroid([first.a, first.b]) : m.world[0];
+}
+
+// ---------- Profiles ----------
+
+/** The part of a cut between the two ends of the profile line, 0 to `length` along it; null when outside. */
+export function clipProfileSegment(s: ProfileSegment, length: number): ProfileSegment | null {
+  const lo = Math.max(0, Math.min(s.t0, s.t1));
+  const hi = Math.min(length, Math.max(s.t0, s.t1));
+  if (lo > hi) return null;
+  const y = (t: number) => (s.t1 === s.t0 ? s.y0 : s.y0 + ((s.y1 - s.y0) * (t - s.t0)) / (s.t1 - s.t0));
+  return { t0: lo, y0: y(lo), t1: hi, y1: y(hi) };
+}
+
+/** The extent of a profile, for drawing its chart. */
+export function profileBounds(segments: ProfileSegment[]): { t0: number; t1: number; y0: number; y1: number } | null {
+  if (segments.length === 0) return null;
+  const ts = segments.flatMap((s) => [s.t0, s.t1]);
+  const ys = segments.flatMap((s) => [s.y0, s.y1]);
+  return { t0: Math.min(...ts), t1: Math.max(...ts), y0: Math.min(...ys), y1: Math.max(...ys) };
+}
+
+/** A profile as CSV: one row per segment end, distance along the line and height, in metres when known. */
+export function profileToCsv(segments: ProfileSegment[], units: Units): string {
+  const k = units.scale ?? 1;
+  const unit = units.scale === null ? 'units' : 'm';
+  const rows = [`segment,distance_${unit},height_${unit}`];
+  segments.forEach((s, i) => {
+    rows.push(`${i + 1},${round(s.t0 * k)},${round(s.y0 * k)}`, `${i + 1},${round(s.t1 * k)},${round(s.y1 * k)}`);
+  });
+  return rows.join('\n') + '\n';
+}
+
+/** A profile as a 2D DXF drawing: one line per segment, x along the profile, y up. */
+export function profileToDxf(segments: ProfileSegment[], units: Units): string {
+  const k = units.scale ?? 1;
+  const out: (string | number)[] = [0, 'SECTION', 2, 'ENTITIES'];
+  for (const s of segments) out.push(0, 'LINE', 8, 'PROFILE', 10, round(s.t0 * k), 20, round(s.y0 * k), 30, 0, 11, round(s.t1 * k), 21, round(s.y1 * k), 31, 0);
+  out.push(0, 'ENDSEC', 0, 'EOF');
+  return out.join('\n') + '\n';
 }
 
 // ---------- Saving ----------

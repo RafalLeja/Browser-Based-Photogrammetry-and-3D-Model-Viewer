@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { azimuth, circleThrough, compassPoint, angleAt, polygonArea, triangleAngles } from '../src/geometry.ts';
-import { measureResults, measurementLabel, measurementShapes, measurementsToCsv, measurementsToDxf, measurementsToGeoJson } from '../src/measurements.ts';
+import { azimuth, circleThrough, compassPoint, angleAt, polygonArea, sliceTriangle, triangleAngles } from '../src/geometry.ts';
+import {
+  clipProfileSegment,
+  measureResults,
+  measurementLabel,
+  measurementShapes,
+  measurementsToCsv,
+  measurementsToDxf,
+  measurementsToGeoJson,
+  profileBounds,
+  profileToCsv,
+  profileToDxf,
+} from '../src/measurements.ts';
 import type { Measurement, MeasureKind, Vec3 } from '../src/types.ts';
 
 const close = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} is not ${b}`);
@@ -85,4 +96,29 @@ test('each tool draws what it measured: a vertical for height, a ring for a circ
   const path = measurementShapes(measurement('path', [[0, 0, 0], [1, 0, 0], [1, 0.5, 0]]), units);
   assert.deepEqual(path.lines.map((l) => l.label), ['1.00 m', '50.0 cm']);
   assert.equal(path.labels[0].text, 'Total 1.50 m');
+});
+
+test('a profile cuts the surface with a vertical plane and keeps only the part between the two points', () => {
+  // A triangle standing across the plane x = 0, apex on it: the cut runs from (0, 0, 0) up to (0, 2, 0).
+  const piece = sliceTriangle([-1, 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 0], [1, 0, 0]);
+  assert.ok(piece);
+  const ys = piece.map((p) => p[1]).sort();
+  close(ys[0], 0);
+  close(ys[1], 2);
+  piece.forEach((p) => close(p[0], 0));
+  assert.equal(sliceTriangle([1, 0, 0], [2, 0, 0], [1, 1, 0], [0, 0, 0], [1, 0, 0]), null);
+
+  // A cut from 2 before the start to 6 along a line 4 long, rising 1 per unit.
+  const clipped = clipProfileSegment({ t0: -2, y0: 0, t1: 6, y1: 8 }, 4);
+  assert.deepEqual(clipped, { t0: 0, y0: 2, t1: 4, y1: 6 });
+  assert.equal(clipProfileSegment({ t0: 5, y0: 0, t1: 6, y1: 1 }, 4), null);
+  assert.deepEqual(profileBounds([clipped!]), { t0: 0, t1: 4, y0: 2, y1: 6 });
+  assert.equal(profileBounds([]), null);
+
+  const csv = profileToCsv([clipped!], { scale: 0.5, unit: 'auto' });
+  assert.equal(csv, 'segment,distance_m,height_m\n1,0,1\n1,2,3\n');
+  assert.match(profileToCsv([clipped!], { scale: null, unit: 'auto' }), /^segment,distance_units,height_units/);
+  const dxf = profileToDxf([clipped!], { scale: 0.5, unit: 'auto' }).split('\n');
+  assert.equal(dxf[dxf.indexOf('LINE') + 2], 'PROFILE');
+  assert.equal(dxf.at(-2), 'EOF');
 });

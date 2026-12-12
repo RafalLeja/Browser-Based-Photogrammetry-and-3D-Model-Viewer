@@ -42,9 +42,30 @@ export interface ViewerOptions {
  * What a click on the model does:
  * - 'orbit': nothing, dragging turns the camera (the default),
  * - 'measure': clicks measure what `setMeasureKind` chose (a distance by default),
- * - 'annotate': a click reports the surface point as a 'pin-place' event.
+ * - 'annotate': a click reports the surface point as a 'pin-place' event,
+ * - 'inspect': the point under the pointer is reported as 'inspect' events; a click holds it.
  */
-export type Tool = 'orbit' | 'measure' | 'annotate';
+export type Tool = 'orbit' | 'measure' | 'annotate' | 'inspect';
+
+/** What the point inspector reads at a point of the surface. */
+export interface InspectedPoint {
+  /** In model space. */
+  position: Vec3;
+  /** In the world frame (Y up). */
+  world: Vec3;
+  /** Surface direction, in the world frame. */
+  normal: Vec3;
+  /** The surface colour there (material, vertex colour and texture), as #rrggbb; null for none. */
+  color: string | null;
+}
+
+/** A piece of a vertical cross-section: `t` along the profile line from its start, `y` the height (model units). */
+export interface ProfileSegment {
+  t0: number;
+  y0: number;
+  t1: number;
+  y1: number;
+}
 
 /**
  * What the measure tool measures:
@@ -55,9 +76,10 @@ export type Tool = 'orbit' | 'measure' | 'annotate';
  * - 'area': the points around a surface (finished with Enter or a double-click),
  * - 'circle': three points on a rim, its centre, radius and circumference,
  * - 'point': one point, its position,
- * - 'azimuth': two points, the bearing from the first to the second, clockwise from north (-Z).
+ * - 'azimuth': two points, the bearing from the first to the second, clockwise from north (-Z),
+ * - 'profile': two points, the vertical cross-section of the surface between them (`sectionProfile`).
  */
-export type MeasureKind = 'distance' | 'path' | 'height' | 'angle' | 'area' | 'circle' | 'point' | 'azimuth';
+export type MeasureKind = 'distance' | 'path' | 'height' | 'angle' | 'area' | 'circle' | 'point' | 'azimuth' | 'profile';
 
 /** One number a measurement gives, in model units (lengths, areas) or degrees (angles). */
 export interface MeasureResult {
@@ -256,6 +278,8 @@ export interface ViewerEvents {
   error: { code: ViewerErrorCode; message: string; httpStatus?: number; cause?: unknown };
   /** A measurement was completed. */
   measure: Measurement;
+  /** In the 'inspect' tool: the point under the pointer (null off the model), and whether a click holds it. */
+  inspect: { point: InspectedPoint | null; held: boolean };
   /** A point was added to, or removed from, the measurement in progress. */
   'measure-progress': { kind: MeasureKind; points: number };
   /** The list of measurements changed (added, undone or cleared). */
@@ -312,6 +336,11 @@ export interface Viewer {
   clearMeasurements(): void;
   /** Fly the camera to a measurement. */
   focusMeasurement(id: string, options?: { animate?: boolean }): void;
+  /**
+   * The vertical cross-section of the surface along a line, between two world points (as a
+   * 'profile' measurement's `world`): where a vertical plane through them cuts the model.
+   */
+  sectionProfile(start: Vec3, end: Vec3): ProfileSegment[];
   /** Show or hide the measurement labels on the model; the lines stay. */
   setMeasurementLabels(show: boolean): void;
   /** Replace all pins. Pins are drawn as numbered labels in list order. */
