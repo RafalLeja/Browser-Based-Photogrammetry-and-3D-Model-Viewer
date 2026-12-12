@@ -678,7 +678,9 @@ class ViewerImpl implements Viewer {
 
   async recordCameraPath(path: ViewState[], options?: { duration?: number; fps?: number }): Promise<Blob> {
     const canvas = this.renderer.domElement;
-    const type = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
+    // VP8 before VP9: VP9 is slow to encode without hardware, and a short path could end before
+    // the encoder gave anything back.
+    const type = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
     if (!type || !canvas.captureStream) throw new Error('[viewer] This browser cannot record video');
     if (path.length < 2 || !path.every(isViewState)) throw new Error('[viewer] A camera path needs at least two views');
     const stream = canvas.captureStream(options?.fps ?? 30);
@@ -705,6 +707,7 @@ class ViewerImpl implements Viewer {
       await stopped;
       stream.getTracks().forEach((track) => track.stop());
     }
+    if (!chunks.length) throw new Error('[viewer] The browser recorded no frames; try a longer path');
     return new Blob(chunks, { type: type.split(';')[0] });
   }
 
