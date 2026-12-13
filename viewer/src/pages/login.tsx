@@ -1,114 +1,69 @@
-import { useState, type SubmitEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import type { User } from '../types/user';
+import { useState } from 'react';
+import './login.css';
 
-interface LoginProps {
-  onLogin: (user: User) => void;
-}
+export function Login() {
+    const [isRegister, setIsRegister] = useState(false);
 
-export function Login({ onLogin }: LoginProps) {
-  const [isRegister, setIsRegister] = useState(false);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+    return (
+        <div className="auth-wrapper">
+            <div className="auth-card">
+                <div className="auth-header">
+                    <p className="auth-subtitle">CURATOR ACCESS</p>
+                    <h2>{isRegister ? 'Create an account' : 'Welcome back'}</h2>
+                    <p className="auth-desc">
+                        {isRegister
+                            ? 'Register to upload and manage 3D collection records.'
+                            : 'Sign in to access your workspace and upload models.'}
+                    </p>
+                </div>
 
-  const navigate = useNavigate();
+                <div className="auth-tabs">
+                    <button
+                        type="button"
+                        className={!isRegister ? 'active' : ''}
+                        onClick={() => setIsRegister(false)}
+                    >
+                        Sign In
+                    </button>
+                    <button
+                        type="button"
+                        className={isRegister ? 'active' : ''}
+                        onClick={() => setIsRegister(true)}
+                    >
+                        Register
+                    </button>
+                </div>
 
-  const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError(null);
+                <form className="auth-form" onSubmit={(e) => e.preventDefault()}>
+                    {isRegister && (
+                        <div className="form-group">
+                            <label>FULL NAME</label>
+                            <input type="text" placeholder="e.g. Mara Chen" required />
+                        </div>
+                    )}
 
-    const endpoint = isRegister ? '/api/register' : '/api/login';
-    const payload = isRegister
-      ? { name, email, password }
-      : { email, password };
+                    <div className="form-group">
+                        <label>EMAIL ADDRESS</label>
+                        <input type="email" placeholder="name@institution.org" required />
+                    </div>
 
-    try {
-      const response = await fetch(`http://localhost:8000${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+                    <div className="form-group">
+                        <label>PASSWORD</label>
+                        <input type="password" placeholder="••••••••" required />
+                    </div>
 
-      const data = await response.json();
+                    {isRegister && (
+                        <div className="form-group">
+                            <label>CONFIRM PASSWORD</label>
+                            <input type="password" placeholder="••••••••" required />
+                        </div>
+                    )}
 
-      if (!response.ok) {
-        setError(data.detail || 'Authentication failed');
-        return;
-      }
-
-      onLogin(data as User);
-      navigate('/');
-    } catch {
-      setError('Network error. Please try again later.');
-    }
-  };
-
-  return (
-    <div className="login-container">
-      <h2>{isRegister ? 'Create Curator Account' : 'Curator Login'}</h2>
-
-      <form onSubmit={handleSubmit} className="login-form">
-        {isRegister && (
-          <div className="form-group">
-            <label htmlFor="name">Full Name</label>
-            <input
-              id="name"
-              type="text"
-              placeholder="e.g. Mara Chen"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </div>
-        )}
-
-        <div className="form-group">
-          <label htmlFor="email">Email</label>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
+                    <button type="submit" className="auth-submit">
+                        {isRegister ? 'Create Account' : 'Sign In'}
+                    </button>
+                </form>
+            </div>
         </div>
-
-        <div className="form-group">
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
-
-        {error && <p className="error-message">{error}</p>}
-
-        <button type="submit" className="nav-btn">
-          {isRegister ? 'Register' : 'Log In'}
-        </button>
-      </form>
-
-      <div className="auth-switch">
-        <span>
-          {isRegister ? 'Already have an account? ' : "Don't have an account? "}
-        </span>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => {
-            setIsRegister(!isRegister);
-            setError(null);
-          }}
-        >
-          {isRegister ? 'Log In' : 'Register'}
-        </button>
-      </div>
-    </div>
-  );
+    );
 }

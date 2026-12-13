@@ -1,0 +1,263 @@
+.hero {
+    padding: 64px 0 44px;
+    position: relative;
+}
+
+.subtitle {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 6px 12px;
+    border-radius: 20px;
+    letter-spacing: 1.2px;
+    margin-bottom: 18px;
+}
+
+.main-title {
+    font-size: 52px;
+    font-weight: 800;
+    max-width: 680px;
+    margin-bottom: 18px;
+    line-height: 1.06;
+    letter-spacing: -0.03em;
+    background: linear-gradient(135deg, #14151a 0%, #4b5062 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
+.description {
+    color: var(--text-muted);
+    font-size: 16px;
+    max-width: 540px;
+    line-height: 1.6;
+}
+
+/* Pasek wyszukiwania jako pływająca wyspa */
+.filters-section {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 20px;
+    flex-wrap: wrap;
+    background: var(--bg-surface);
+    padding: 20px 24px;
+    border-radius: 16px;
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-sm);
+}
+
+.search-box,
+.sort-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.search-box label,
+.sort-box label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted);
+    letter-spacing: 0.8px;
+}
+
+.input-wrapper {
+    display: flex;
+    align-items: center;
+    background: #f8f8fa;
+    border: 1px solid #e2e4ea;
+    padding: 10px 14px;
+    border-radius: 10px;
+    width: 420px;
+    transition: all 0.2s ease;
+}
+
+.input-wrapper:focus-within {
+    background: #ffffff;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.input-wrapper input {
+    border: none;
+    outline: none;
+    background: transparent;
+    width: 100%;
+    font-size: 14px;
+    color: var(--text-main);
+}
+
+.sort-box select {
+    padding: 10px 14px;
+    background: #f8f8fa;
+    border: 1px solid #e2e4ea;
+    border-radius: 10px;
+    min-width: 180px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-main);
+    cursor: pointer;
+    outline: none;
+    transition: all 0.2s ease;
+}
+
+.sort-box select:hover,
+.sort-box select:focus {
+    border-color: var(--accent);
+    background: #ffffff;
+}
+
+.grid-header {
+    display: flex;
+    justify-content: space-between;
+    padding: 28px 4px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+/* Siatka kart */
+.items-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 24px;
+}
+
+.card {
+    background: var(--bg-surface);
+    padding: 12px;
+    border-radius: 18px;
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-sm);
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card:hover {
+    transform: translateY(-8px);
+    box-shadow: var(--shadow-lg);
+    border-color: rgba(217, 107, 67, 0.35);
+}
+
+/* Ciemne okno podglądu z siatką 3D i poświatą w środku */
+.card-image-placeholder {
+    height: 300px;
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    align-items: flex-start;
+    position: relative;
+    overflow: hidden;
+    background-color: #16181f;
+    background-image:
+        radial-gradient(circle at 50% 45%, rgba(217, 107, 67, 0.22) 0%, transparent 60%),
+        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 100% 100%, 24px 24px, 24px 24px;
+}
+
+/* Dekoracyjny pierścień osi 3D wewnątrz karty */
+.card-image-placeholder::before {
+    content: "⬡";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 56px;
+    color: rgba(255, 255, 255, 0.12);
+    transition: all 0.35s ease;
+}
+
+.card:hover .card-image-placeholder::before {
+    color: rgba(217, 107, 67, 0.45);
+    transform: translate(-50%, -50%) scale(1.12) rotate(15deg);
+}
+
+/* Pigułka zachęcająca do otwarcia modelu */
+.card-image-placeholder::after {
+    content: "Inspect in 3D →";
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    right: 14px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.95);
+    color: #14151a;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 9px 14px;
+    border-radius: 10px;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: all 0.25s ease;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+}
+
+.card:hover .card-image-placeholder::after {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.tags {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    position: relative;
+    z-index: 2;
+}
+
+.tag {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(8px);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    padding: 5px 10px;
+    border-radius: 8px;
+}
+
+.card-info {
+    padding: 14px 6px 6px;
+}
+
+.card-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-main);
+    margin-bottom: 4px;
+    transition: color 0.2s ease;
+}
+
+.card:hover .card-title {
+    color: var(--accent);
+}
+
+.card-date {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+@media (max-width: 1024px) {
+    .items-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 640px) {
+    .items-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .input-wrapper {
+        width: 100%;
+    }
+
+    .main-title {
+        font-size: 36px;
+    }
+}
