@@ -1,7 +1,7 @@
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
 import { Gallery } from './pages/gallery';
-// import { Login } from './pages/login';
-// import { Upload } from './pages/upload';
+import { Login } from './pages/login';
+import { Upload } from './pages/upload';
 import { ViewerPage } from './pages/viewerpage';
 import './app.css';
 
@@ -17,6 +17,7 @@ function App() {
           <nav className="navigation">
             <Link to="/" className="nav-btn">Gallery</Link>
             <Link to="/upload" className="nav-btn">Upload / Status</Link>
+            <Link to="/login" className="nav-btn">Sign In</Link>
           </nav>
 
           <div className="user-profile">
@@ -31,8 +32,8 @@ function App() {
         <main>
           <Routes>
             <Route path="/" element={<Gallery />} />
-            {/* <Route path="/login" element={<Login />} />
-            <Route path="/upload" element={<Upload />} /> */}
+            <Route path="/login" element={<Login />} />
+            <Route path="/upload" element={<Upload />} />
             <Route path="/viewer" element={<ViewerPage />} />
           </Routes>
         </main>

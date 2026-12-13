@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import './gallery.css';
 
 export function Gallery() {
   const items = [
