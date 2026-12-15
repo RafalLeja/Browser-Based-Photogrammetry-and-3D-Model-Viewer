@@ -10,17 +10,22 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
+import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLength } from './measure';
 import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
+import { Overlay, type MeasureView, type ScreenPoint } from './overlay';
 import { ContactShadow } from './shadow';
+import { surfacePath } from './surface';
 import type {
   EnvironmentOptions,
   EnvironmentPreset,
   LightingUpdate,
   LoadOptions,
   ModelInfo,
+  MeasureTool,
   Pin,
   RendererBackend,
   ToneMappingName,
+  Units,
   Unsubscribe,
   Vec3,
   Viewer,
@@ -31,6 +36,15 @@ import type {
 
 /** Distance used to place the key light until a model has been framed. */
 const DEFAULT_LIGHT_DISTANCE = 5;
+
+/** Rays laid over the surface between a line's two points; more follow tighter curves. */
+const SURFACE_SAMPLES = 64;
+
+/** A surface path longer than the straight line by this share is shown beside it. */
+const SURFACE_SHOWN_ABOVE = 0.01;
+
+/** A press and release closer than this many CSS pixels is a click, not a drag. */
+const CLICK_SLOP = 5;
 
 /** From the model's centre towards the camera: front-right and a little above. */
 const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(1, 0.6, 1).normalize();
@@ -100,6 +114,22 @@ class ViewerImpl implements Viewer {
   private equirect: THREE.Texture | null = null;
   private showBackground = false;
   private measureEnabled = false;
+  private measureTool: MeasureTool = 'distance';
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointer = new THREE.Vector2();
+  private readonly overlay: Overlay;
+  /** Removes the canvas listeners in dispose(). */
+  private readonly listeners = new AbortController();
+  /** Finished ruler lines in world space: the model never moves, so the points stay valid. */
+  private measures: {
+    path: THREE.Vector3[];
+    corner?: THREE.Vector3;
+    label: (units: Units) => string;
+    surface?: { path: THREE.Vector3[]; label: (units: Units) => string };
+  }[] = [];
+  /** Points of a measurement still waiting for its last click, with their surface normals. */
+  private pending: { point: THREE.Vector3; normal: THREE.Vector3 | null }[] = [];
+  private currentUnits: Units = { scale: 1, unit: 'auto' };
   private disposed = false;
   /** Belongs to the newest load(). Aborting it cancels that download. */
   private loadManager: THREE.LoadingManager | null = null;
@@ -135,6 +165,7 @@ class ViewerImpl implements Viewer {
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     container.appendChild(canvas);
+    this.overlay = new Overlay(container); // After the canvas, so it lies on top.
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     this.camera.position.set(3, 2, 3); // Replaced by auto-framing on the first load().
@@ -159,6 +190,19 @@ class ViewerImpl implements Viewer {
     this.controls.addEventListener('start', () => {
       this.userMovedCamera = true;
     });
+
+    // The controls turn the camera on a drag, so only a click without dragging sets a point.
+    const signal = this.listeners.signal;
+    let down: { x: number; y: number } | null = null;
+    canvas.addEventListener('pointerdown', (event) => {
+      down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    }, { signal });
+    canvas.addEventListener('pointerup', (event) => {
+      if (down && this.measureEnabled && Math.hypot(event.clientX - down.x, event.clientY - down.y) < CLICK_SLOP) {
+        this.addMeasurePoint(event);
+      }
+      down = null;
+    }, { signal });
 
     // Created after init() and reused, because it holds its own GPU resources.
     this.pmrem = new THREE.PMREMGenerator(renderer);
@@ -194,6 +238,7 @@ class ViewerImpl implements Viewer {
       this.timer.update(time);
       this.controls.update(this.timer.getDelta());
       renderer.render(this.scene, this.camera);
+      this.renderMeasures();
     });
   }
 
@@ -261,6 +306,9 @@ class ViewerImpl implements Viewer {
     // ruler needs true scale. The camera moves to the model instead.
     // modelRoot sits at the origin unrotated, so the box measured above is still correct.
     this.modelRoot.add(model);
+    // Lines on the old model mean nothing on the new one, and each model has its own scale.
+    this.clearMeasurements();
+    this.setUnits({ scale: options?.unitScale === undefined ? 1 : options.unitScale });
 
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -346,11 +394,28 @@ class ViewerImpl implements Viewer {
     this.scene.background = this.showBackground && this.equirect ? this.equirect : null;
   }
 
-  enableMeasure(on: boolean): void {
+  enableMeasure(on: boolean, tool: MeasureTool = 'distance'): void {
+    const drop = !on || tool !== this.measureTool;
     this.measureEnabled = on;
-    console.warn('[viewer] enableMeasure not implemented yet (W04)', {
-      enabled: this.measureEnabled,
-    });
+    this.measureTool = tool;
+    if (drop) this.setPending([]);
+  }
+
+  clearMeasurements(): void {
+    this.measures = [];
+    this.setPending([]);
+  }
+
+  get units(): Units {
+    return { ...this.currentUnits };
+  }
+
+  setUnits(units: Partial<Units>): void {
+    const scale = units.scale === undefined ? this.currentUnits.scale : units.scale;
+    this.currentUnits = {
+      scale: scale !== null && scale > 0 && Number.isFinite(scale) ? scale : null,
+      unit: units.unit ?? this.currentUnits.unit,
+    };
   }
 
   addPin(pin: Pin): void {
@@ -383,6 +448,8 @@ class ViewerImpl implements Viewer {
     this.timer.dispose();
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.listeners.abort();
+    this.overlay.dispose();
 
     disposeModel(this.modelRoot);
     this.modelRoot.clear();
@@ -468,6 +535,114 @@ class ViewerImpl implements Viewer {
     this.equirect?.dispose();
     this.envTarget = target;
     this.equirect = equirect;
+  }
+
+  /**
+   * The surface point under the pointer, in world space, or null beside the model. `normal` is
+   * surface normal there (smoothed over the vertices, which scan noise tilts less than one face)
+   * turned towards the camera, or null on a point cloud.
+   */
+  private pick(event: PointerEvent): { point: THREE.Vector3; normal: THREE.Vector3 | null } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    // Point clouds are drawn 1 px wide, so a click counts within 0.5% of the model's size.
+    this.raycaster.params.Points.threshold = (this.modelSphere?.radius ?? 1) * 0.005;
+    const hit = this.raycaster.intersectObject(this.modelRoot, true)[0];
+    if (!hit) return null;
+    const local = hit.normal ?? hit.face?.normal;
+    const normal = local ? local.clone().transformDirection(hit.object.matrixWorld) : null;
+    // A double-sided scan can be hit on its inner face; the tape lies on the side we look at.
+    if (normal && normal.dot(this.raycaster.ray.direction) > 0) normal.negate();
+    return { point: hit.point, normal };
+  }
+
+  private addMeasurePoint(event: PointerEvent): void {
+    const hit = this.pick(event);
+    const model = this.modelRoot.children[0];
+    if (!hit || !model) return; // A click beside the model sets nothing.
+    const clicks = [...this.pending, hit];
+    const finished = clicks.length === (this.measureTool === 'angle' ? 3 : 2);
+    this.setPending(finished ? [] : clicks);
+    if (!finished) return;
+    // Points are taken in the file's own coordinates, so lengths are in model units.
+    const local = (p: THREE.Vector3) => toVec3(model.worldToLocal(p.clone()));
+    if (this.measureTool === 'angle') {
+      const [a, b, c] = clicks.map((h) => h.point);
+      const points: [Vec3, Vec3, Vec3] = [local(a), local(b), local(c)];
+      const degrees = angleAt(...points);
+      this.measures.push({ path: [a, b, c], corner: b, label: () => formatAngle(degrees) });
+      this.emitter.emit('angle', { points, degrees });
+      return;
+    }
+    const [first, second] = clicks;
+    const start = local(first.point);
+    const end = local(second.point);
+    if (this.measureTool === 'height') {
+      // Vertical is world +Y, where load() turned the model's up. The viewer never scales a
+      // model, so world lengths are model units.
+      const { height, run, slope } = heightAndRun(toVec3(first.point), toVec3(second.point), [0, 1, 0]);
+      const [low, high] = first.point.y <= second.point.y ? [first.point, second.point] : [second.point, first.point];
+      const corner = new THREE.Vector3(low.x, high.y, low.z); // Above the low point, level with the high one.
+      this.measures.push({
+        path: [low, corner, high],
+        corner,
+        label: ({ scale, unit }) =>
+          `${formatModelLength(height, scale, unit)} high · ${formatModelLength(run, scale, unit)} level · ${formatAngle(slope)}`,
+      });
+      this.emitter.emit('height', { start, end, height, run, slope });
+      return;
+    }
+    const length = distance(start, end);
+    // The tape lies on the side both ends face. Ends facing apart (two sides of a thin part)
+    // have no such side, so it lies on the side the camera sees.
+    let up: THREE.Vector3 | null = null;
+    if (first.normal && second.normal) {
+      up = first.normal.clone().add(second.normal);
+      if (up.lengthSq() < 0.25) up = this.camera.position.clone().sub(first.point.clone().lerp(second.point, 0.5));
+    }
+    const path = up && surfacePath(this.modelRoot, first.point, second.point, up, SURFACE_SAMPLES);
+    const surface = path ? pathLength(path.map(local)) : null;
+    // The straight line is always drawn; the path over the surface only where it is longer.
+    const shown = path && surface !== null && surface > length * (1 + SURFACE_SHOWN_ABOVE);
+    this.measures.push({
+      path: [first.point, second.point],
+      label: ({ scale, unit }) => `${formatModelLength(length, scale, unit)}${shown ? ' straight' : ''}`,
+      surface: shown ? { path, label: ({ scale, unit }) => `${formatModelLength(surface, scale, unit)} along surface` } : undefined,
+    });
+    this.emitter.emit('measure', { start, end, distance: length, surfaceDistance: surface });
+  }
+
+  private setPending(clicks: { point: THREE.Vector3; normal: THREE.Vector3 | null }[]): void {
+    this.pending = clicks;
+    this.emitter.emit('pending', { tool: this.measureTool, points: clicks.length });
+  }
+
+  private renderMeasures(): void {
+    const views: MeasureView[] = this.measures.map((m) => ({
+      path: m.path.map((p) => this.project(p)),
+      corner: m.corner && this.project(m.corner),
+      label: m.label(this.currentUnits),
+      surface: m.surface && { path: m.surface.path.map((p) => this.project(p)), label: m.surface.label(this.currentUnits) },
+    }));
+    if (this.pending.length > 0) {
+      views.push({ path: this.pending.map((h) => this.project(h.point)), label: '', pending: true });
+    }
+    this.overlay.render(views);
+  }
+
+  /** A world point in CSS pixels from the canvas's top-left corner. */
+  private project(world: THREE.Vector3): ScreenPoint {
+    const ndc = world.clone().project(this.camera);
+    const canvas = this.renderer.domElement;
+    return {
+      x: ((ndc.x + 1) / 2) * canvas.clientWidth,
+      y: ((1 - ndc.y) / 2) * canvas.clientHeight,
+      visible: ndc.z > -1 && ndc.z < 1,
+    };
   }
 
   /** Reports a failure to listeners and returns the Error the caller should reject with. */

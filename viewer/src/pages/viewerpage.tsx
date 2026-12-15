@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import GUI from 'lil-gui';
-import { createViewer } from '../index';
-import type { EnvironmentOptions, LoadOptions, ToneMappingName, Vec3, Viewer } from '../index';
+import GUI, { type Controller } from 'lil-gui';
+import { createViewer, formatAngle, formatLength, formatModelLength, parseLength, scaleFromKnownLength } from '../index';
+import type { EnvironmentOptions, LengthUnit, LoadOptions, MeasureTool, ToneMappingName, Vec3, Viewer } from '../index';
 import { MODELS, MODELS_LIST } from '../data/models';
 
 const BASE = import.meta.env.BASE_URL;
@@ -18,6 +18,13 @@ const ENVIRONMENTS: Record<string, EnvironmentOptions> = {
 };
 
 const TONE_MAPPINGS: ToneMappingName[] = ['neutral', 'aces', 'agx', 'none'];
+
+/** What to click next, by tool and by clicks so far. */
+const STEPS: Record<MeasureTool, string[]> = {
+  distance: ['click the first point', 'click the second point'],
+  angle: ['click the first end', 'click the corner', 'click the other end'],
+  height: ['click the low or the high point', 'click the other point'],
+};
 
 interface ApiModel {
   id: string;
@@ -50,7 +57,9 @@ export function ViewerPage() {
     const stage = stageRef.current;
     const container = containerRef.current;
     const statusPanel = statusRef.current;
-    const statusObj = { backend: '…', model: '–', load: '–', triangles: '–', size: '–', error: '' };
+    const statusObj = {
+      backend: '…', model: '–', load: '–', triangles: '–', scale: '–', size: '–', distance: '–', angle: '–', height: '–', next: '–', error: '',
+    };
 
     function renderStatus(): void {
       const rows = [
@@ -58,7 +67,12 @@ export function ViewerPage() {
         `Model: ${statusObj.model}`,
         `Load: ${statusObj.load}`,
         `Triangles: ${statusObj.triangles}`,
-        `Size: ${statusObj.size}`,
+        `Real size: ${statusObj.scale}`,
+        `Model box: ${statusObj.size}`,
+        `Distance: ${statusObj.distance}`,
+        `Angle: ${statusObj.angle}`,
+        `Height: ${statusObj.height}`,
+        `Measure: ${statusObj.next}`,
         'Tip: drop a .glb or .ply file on the page',
       ].map((text) => {
         const row = document.createElement('div');
@@ -99,7 +113,8 @@ export function ViewerPage() {
       const url = URL.createObjectURL(file);
       // A blob: URL has no extension, so the file name tells the viewer the format.
       // A .ply comes from our COLMAP pipeline, so it is flipped the right way up.
-      const options: LoadOptions = /\.ply$/i.test(file.name) ? { format: 'ply', up: COLMAP_UP } : {};
+      // A dropped file's real size is unknown (scans have arbitrary scale) until calibrated.
+      const options: LoadOptions = /\.ply$/i.test(file.name) ? { format: 'ply', up: COLMAP_UP, unitScale: null } : { unitScale: null };
       activeViewer
         .load(url, options)
         .catch(ignoreRejection)
@@ -120,6 +135,8 @@ export function ViewerPage() {
             id: m.id,
             title: m.title,
             url: m.modelUrl,
+            // Pipeline scans have no real size until calibrated with a known length.
+            options: { unitScale: null },
           }));
         }
       } catch (err) {
@@ -153,12 +170,64 @@ export function ViewerPage() {
         statusObj.load = total ? `${Math.round((loaded / total) * 100)}%` : 'loading…';
         renderStatus();
       });
+      let modelSize: Vec3 | null = null;
+      let lastLength: number | null = null;
+      let lastSurface: number | null = null;
+      let lastHeight: { height: number; run: number; slope: number } | null = null;
+      let clicks = 0; // Of the measurement in progress.
+      let knownMetres: number | null = null; // The real length the scale was set from.
+      let realLengthControls: Controller[] = [];
+      let unitControl: Controller | null = null;
+      function renderLengths(): void {
+        const { scale, unit } = viewer.units;
+        const length = (value: number) => formatModelLength(value, scale, unit);
+        if (scale === null) {
+          statusObj.scale = lastLength === null
+            ? 'not set, lengths are in model units. Measure a distance over something you know the length of.'
+            : 'not set, lengths are in model units. Type the last distance\'s real length under Measure.';
+        } else {
+          statusObj.scale = `${knownMetres === null ? 'from the file' : `set from your ${formatLength(knownMetres)} distance`}, 1 unit = ${formatLength(scale)}`;
+        }
+        statusObj.size = modelSize ? `${length(modelSize[0])} wide × ${length(modelSize[1])} high × ${length(modelSize[2])} deep` : '–';
+        // Like the labels on the lines: the surface length only where it adds something.
+        const surface = lastSurface !== null && lastLength !== null && lastSurface > lastLength * 1.01;
+        statusObj.distance = lastLength === null ? '–'
+          : surface ? `${length(lastLength)} straight (white line), ${length(lastSurface!)} along the surface (yellow line)` : length(lastLength);
+        statusObj.height = lastHeight === null ? '–'
+          : `${length(lastHeight.height)} high, ${length(lastHeight.run)} level, ${formatAngle(lastHeight.slope)} slope`;
+        statusObj.next = params.tool === 'off' ? 'off, choose a tool under Measure' : `${params.tool}, ${STEPS[params.tool][clicks] ?? STEPS[params.tool][0]}`;
+        for (const control of realLengthControls) control.disable(lastLength === null);
+        unitControl?.disable(scale === null);
+        renderStatus();
+      }
+
       viewer.on('loaded', ({ triangles, size }) => {
         statusObj.load = '100%';
         statusObj.triangles = triangles.toLocaleString('en-GB');
-        statusObj.size = `${size.map((value) => value.toFixed(3)).join(' × ')} units`;
         statusObj.error = ''; // A model that loads replaces any earlier error.
+        modelSize = size;
+        lastLength = lastSurface = lastHeight = knownMetres = null; // load() clears measurements and scale.
+        statusObj.angle = '–';
+        params.realLength = '';
+        for (const control of realLengthControls) control.updateDisplay();
+        renderLengths();
+      });
+      viewer.on('height', ({ height, run, slope }) => {
+        lastHeight = { height, run, slope };
+        renderLengths();
+      });
+      viewer.on('angle', ({ degrees }) => {
+        statusObj.angle = formatAngle(degrees);
         renderStatus();
+      });
+      viewer.on('pending', ({ points }) => {
+        clicks = points;
+        renderLengths();
+      });
+      viewer.on('measure', ({ distance, surfaceDistance }) => {
+        lastLength = distance;
+        lastSurface = surfaceDistance;
+        renderLengths();
       });
       viewer.on('error', ({ code, httpStatus, message }) => {
         const what = httpStatus === undefined ? code : `${code}, HTTP ${httpStatus}`;
@@ -177,7 +246,32 @@ export function ViewerPage() {
         groundShadow: 0.5,
         autoRotate: false,
         resetView: () => viewer.resetView(),
-        testMeasure: () => viewer.enableMeasure(true),
+        tool: 'off' as MeasureTool | 'off',
+        unit: 'auto' as LengthUnit,
+        realLength: '',
+        calibrate: () => {
+          if (lastLength === null) return; // The controls are disabled until there is a distance.
+          const metres = parseLength(params.realLength);
+          if (metres === null) {
+            showError(`Could not read "${params.realLength}" as a length. Type one such as 30 cm, 450 mm or 1.2 m.`);
+            return;
+          }
+          const scale = scaleFromKnownLength(lastLength, metres);
+          if (scale === null) {
+            showError('The last distance has no length: measure between two different points.');
+            return;
+          }
+          knownMetres = metres;
+          statusObj.error = '';
+          viewer.setUnits({ scale });
+          renderLengths();
+        },
+        clearMeasurements: () => {
+          viewer.clearMeasurements();
+          lastLength = lastSurface = lastHeight = null;
+          statusObj.angle = '–';
+          renderLengths();
+        },
         testPin: () =>
           viewer.addPin({ id: 'test', position: [0, 0, 0], normal: [0, 1, 0], title: 'Test' }),
       };
@@ -234,7 +328,26 @@ export function ViewerPage() {
       gui.add(params, 'groundShadow', 0, 1, 0.01).name('Ground shadow').onChange((opacity: number) => viewer.setLighting({ groundShadow: { opacity } }));
       gui.add(params, 'autoRotate').name('Auto-rotate').onChange((on: boolean) => viewer.setAutoRotate(on));
       gui.add(params, 'resetView').name('Reset view');
-      gui.add(params, 'testMeasure').name('Test measure (stub)');
+
+      const measureFolder = gui.addFolder('Measure');
+      measureFolder
+        .add(params, 'tool', { Off: 'off', 'Distance (2 clicks)': 'distance', 'Angle (3 clicks)': 'angle', 'Height (2 clicks)': 'height' })
+        .name('Tool')
+        .onChange((tool: MeasureTool | 'off') => {
+          if (tool === 'off') viewer.enableMeasure(false);
+          else viewer.enableMeasure(true, tool);
+          renderLengths();
+        });
+      unitControl = measureFolder.add(params, 'unit', ['auto', 'mm', 'cm', 'm']).name('Show lengths in').onChange((unit: LengthUnit) => {
+        viewer.setUnits({ unit });
+        renderLengths();
+      });
+      const realLength = measureFolder.add(params, 'realLength').name('Real length of last distance')
+        .onFinishChange((text: string) => { if (text.trim()) params.calibrate(); });
+      realLength.domElement.querySelector('input')?.setAttribute('placeholder', 'e.g. 30 cm, then Enter');
+      realLengthControls = [realLength, measureFolder.add(params, 'calibrate').name('Set real size')];
+      measureFolder.add(params, 'clearMeasurements').name('Clear measurements');
+      renderLengths();
       gui.add(params, 'testPin').name('Test pin (stub)');
 
       const initialModel = allModelsMap[params.model];
@@ -258,7 +371,7 @@ export function ViewerPage() {
 
   return (
     <div ref={containerRef} style={{ position: 'relative', width: '100%', height: 'calc(100vh - 80px)', minHeight: '600px', backgroundColor: '#222' }}>
-      <div ref={statusRef} id="status" style={{ position: 'absolute', top: 20, left: 20, zIndex: 10, background: 'rgba(0,0,0,0.7)', color: 'white', padding: '10px', borderRadius: '4px' }}></div>
+      <div ref={statusRef} id="status" style={{ position: 'absolute', top: 20, left: 20, zIndex: 10, maxWidth: 460, background: 'rgba(0,0,0,0.7)', color: 'white', padding: '10px', borderRadius: '4px' }}></div>
       <div ref={stageRef} id="stage" style={{ width: '100%', height: '100%' }}></div>
     </div>
   );
