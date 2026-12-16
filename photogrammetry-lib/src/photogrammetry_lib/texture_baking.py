@@ -160,6 +160,12 @@ def export_glb(texture_dir_path: Path) -> None:
 
     vertices, faces, face_uvs = read_ply(mesh_path)
 
+    # COLMAP keeps models in its camera frame (+Y down, +Z forward), while
+    # Blender is Z-up and the glTF exporter is Y-up. Rotate -90 degrees about X
+    # so the model's up axis (-Y) maps to +Z and the exported model stands
+    # upright in Y-up viewers.
+    vertices = [(x, z, -y) for x, y, z in vertices]
+
     obj = create_mesh(vertices, faces, face_uvs)
     assign_texture(obj, texture_path)
 

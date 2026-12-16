@@ -18,16 +18,17 @@ class PhotogrammetryStep(Enum):
     FEATURE_EXTRACTION = 3
     FEATURE_MATCHING = 4
     SPARSE_RECONSTRUCTION = 5
-    EXPORT_SPARSE_MODEL = 6
-    UNDISTORTION = 7
-    PATCH_MATCHING = 8
-    STEREO_FUSION = 9
-    POISSON_MESHING = 10
-    SIMPLIFY_MESH = 11
-    TEXTURE_MESH = 12
-    BAKE_TEXTURE = 13
-    EXPORT_DENSE_MODEL = 14
-    FINISHED = 15
+    ORIENT_MODEL = 6
+    EXPORT_SPARSE_MODEL = 7
+    UNDISTORTION = 8
+    PATCH_MATCHING = 9
+    STEREO_FUSION = 10
+    POISSON_MESHING = 11
+    SIMPLIFY_MESH = 12
+    TEXTURE_MESH = 13
+    BAKE_TEXTURE = 14
+    EXPORT_DENSE_MODEL = 15
+    FINISHED = 16
 
 
 class PhotogrammetryModel:
@@ -57,6 +58,7 @@ class PhotogrammetryModel:
             PhotogrammetryStep.FEATURE_EXTRACTION: self.extract_features,
             PhotogrammetryStep.FEATURE_MATCHING: self.feature_matching,
             PhotogrammetryStep.SPARSE_RECONSTRUCTION: self.sparse_reconstruction,
+            PhotogrammetryStep.ORIENT_MODEL: self.orient_model,
             PhotogrammetryStep.EXPORT_SPARSE_MODEL: self.export_sparse_model,
             PhotogrammetryStep.UNDISTORTION: self.undistort_images,
             PhotogrammetryStep.PATCH_MATCHING: self.patch_match,
@@ -74,7 +76,7 @@ class PhotogrammetryModel:
             self.get_status()
 
         if (
-            self.step.value < PhotogrammetryStep.EXPORT_SPARSE_MODEL.value
+            self.step.value < PhotogrammetryStep.SPARSE_RECONSTRUCTION.value
             or not self.sparse_dir.exists()
         ):
             self.reconstruction: pycolmap.Reconstruction | None = None
@@ -152,6 +154,28 @@ class PhotogrammetryModel:
         self.reconstruction = reconstruction
 
         reconstruction.write(self.sparse_dir)
+
+    def orient_model(self):
+        # No bindings for pycolmap model orientation alignment, so we use the CLI for now
+        subprocess.run(
+            [
+                "colmap",
+                "model_orientation_aligner",
+                "--input_path",
+                str(self.sparse_dir),
+                "--output_path",
+                str(self.sparse_dir),
+                "--image_path",
+                str(self.image_dir),
+                "--method",
+                "MANHATTAN-WORLD",
+                "--max_image_size",
+                "1024",
+            ],
+            check=True,
+        )
+
+        self.reconstruction = pycolmap.Reconstruction(self.sparse_dir)
 
     def undistort_images(self):
         options = pycolmap.UndistortCameraOptions()
