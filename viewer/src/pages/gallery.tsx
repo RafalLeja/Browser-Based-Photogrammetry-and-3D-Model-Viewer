@@ -11,9 +11,12 @@ interface GalleryModel {
   tags: string[];
 }
 
+type SortOption = 'newest' | 'name-asc' | 'name-desc';
+
 export function Gallery() {
   const [models, setModels] = useState<GalleryModel[]>(MODELS_LIST);
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -33,13 +36,23 @@ export function Gallery() {
       });
   }, []);
 
-  const filteredModels = models.filter((item) => {
-    const query = searchQuery.toLowerCase();
-    return (
-      item.title.toLowerCase().includes(query) ||
-      item.tags.some((tag) => tag.toLowerCase().includes(query))
-    );
-  });
+  const filteredAndSortedModels = models
+    .filter((item) => {
+      const query = searchQuery.toLowerCase();
+      return (
+        item.title.toLowerCase().includes(query) ||
+        item.tags.some((tag) => tag.toLowerCase().includes(query))
+      );
+    })
+    .sort((a, b) => {
+      if (sortBy === 'name-asc') {
+        return a.title.localeCompare(b.title);
+      }
+      if (sortBy === 'name-desc') {
+        return b.title.localeCompare(a.title);
+      }
+      return 0;
+    });
 
   return (
     <>
@@ -66,21 +79,26 @@ export function Gallery() {
 
         <div className="sort-box">
           <label>SORT BY</label>
-          <select>
-            <option>Newest added</option>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortOption)}
+          >
+            <option value="newest">Newest added</option>
+            <option value="name-asc">Name (A-Z)</option>
+            <option value="name-desc">Name (Z-A)</option>
           </select>
         </div>
       </section>
 
       <div className="grid-header">
         <span className="item-count">
-          {isLoading ? 'Loading...' : `${filteredModels.length} objects`}
+          {isLoading ? 'Loading...' : `${filteredAndSortedModels.length} objects`}
         </span>
         <span className="view-mode">Interactive 3D records</span>
       </div>
 
       <section className="items-grid">
-        {filteredModels.map((item) => (
+        {filteredAndSortedModels.map((item) => (
           <Link
             to={`/viewer?model=${encodeURIComponent(item.id)}`}
             key={item.id}
