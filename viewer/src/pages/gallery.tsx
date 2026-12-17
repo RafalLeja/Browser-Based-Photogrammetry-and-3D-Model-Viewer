@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MODELS_LIST } from '../data/models';
+import './gallery.css';
 
 interface GalleryModel {
   id: string;
