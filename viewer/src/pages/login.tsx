@@ -1,6 +1,7 @@
 import { useState, type SubmitEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { User } from '../types/user';
+import './login.css';
 
 interface LoginProps {
   onLogin: (user: User) => void;
