@@ -32,10 +32,11 @@ export function Login({ onLogin }: LoginProps) {
         body: JSON.stringify(payload),
       });
 
-      const data = await response.json();
+      // An error page from a proxy or a crashed server is not JSON.
+      const data = await response.json().catch(() => null);
 
       if (!response.ok) {
-        setError(data.detail || 'Authentication failed');
+        setError(typeof data?.detail === 'string' ? data.detail : `Sign-in failed (HTTP ${response.status}).`);
         return;
       }
 
