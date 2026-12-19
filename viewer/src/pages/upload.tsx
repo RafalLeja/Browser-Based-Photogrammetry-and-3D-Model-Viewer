@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import './upload.css';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router-dom';
+import type { User } from '../types/user';
 
 interface PipelineJob {
   id: string;
@@ -23,7 +24,13 @@ interface SSEPayload {
   modelId?: string;
 }
 
-export function Upload() {
+interface UploadProps {
+  user: User;
+  /** The backend no longer knows the session, e.g. after a restart. */
+  onSignedOut: () => void;
+}
+
+export function Upload({ user, onSignedOut }: UploadProps) {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [folderName, setFolderName] = useState<string>('');
   const [objectName, setObjectName] = useState<string>('');
@@ -32,15 +39,16 @@ export function Upload() {
   const [isUploading, setIsUploading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jobCount = useRef(0);
+  const navigate = useNavigate();
 
   const handleFolderSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
 
     const allFiles = Array.from(e.target.files);
 
-    const imageFiles = allFiles.filter((file) =>
-      file.type.startsWith('image/') || /\.(jpg|jpeg|png|tif|tiff)$/i.test(file.name)
-    );
+    // The photo types the server accepts; anything else in the folder is left out.
+    const imageFiles = allFiles.filter((file) => /\.(jpg|jpeg|png|tif|tiff)$/i.test(file.name));
 
     if (imageFiles.length > 0) {
       const relativePath = imageFiles[0].webkitRelativePath;
@@ -60,7 +68,8 @@ export function Upload() {
     folderName: string,
     photoCount: number
   ): PipelineJob => {
-    const jobId = `JOB #${Math.floor(100 + Math.random() * 900)}`;
+    jobCount.current += 1;
+    const jobId = `JOB #${jobCount.current}`;
     const resolvedName = objectNameInput.trim() || folderName || 'Untitled Object';
 
     return {
@@ -146,11 +155,18 @@ export function Upload() {
     try {
       const response = await fetch('http://localhost:8000/api/pipeline/start', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${user.token}` },
         body: formData,
       });
 
+      if (response.status === 401) {
+        onSignedOut();
+        navigate('/login');
+        return;
+      }
       if (!response.ok || !response.body) {
-        throw new Error(`Server error: ${response.statusText}`);
+        const data = await response.json().catch(() => null);
+        throw new Error(typeof data?.detail === 'string' ? data.detail : `Server error (HTTP ${response.status})`);
       }
 
       await streamPipelineStatus(response.body, newJob.id, updateJobStatus);
@@ -222,7 +238,7 @@ export function Upload() {
             >
               Browse folder
             </button>
-            <p className="hint-text">JPG or PNG inside folder supported</p>
+            <p className="hint-text">At least 3 JPG, PNG or TIFF photos</p>
           </div>
 
           <div className="upload-controls">
@@ -267,24 +283,22 @@ export function Upload() {
         <div className="jobs-header">
           <div>
             <h2>2. Job status (Pipeline view)</h2>
-            <small>{jobs.filter((j) => j.step !== 'FINISHED').length} active jobs</small>
+            <small>{jobs.filter((j) => j.step !== 'FINISHED' && j.step !== 'ERROR').length} active jobs</small>
           </div>
 
           <div className="filter-tabs">
-            <button onClick={() => setFilter('ALL')} disabled={filter === 'ALL'}>All</button>
-            <button onClick={() => setFilter('ACTIVE')} disabled={filter === 'ACTIVE'}>Active</button>
-            <button onClick={() => setFilter('COMPLETED')} disabled={filter === 'COMPLETED'}>Completed</button>
+            <button type="button" onClick={() => setFilter('ALL')} aria-pressed={filter === 'ALL'}>All</button>
+            <button type="button" onClick={() => setFilter('ACTIVE')} aria-pressed={filter === 'ACTIVE'}>Active</button>
+            <button type="button" onClick={() => setFilter('COMPLETED')} aria-pressed={filter === 'COMPLETED'}>Completed</button>
           </div>
 
           {latestFinishedJob && (
-            <nav className="navigation">
-              <Link
-                to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
-                className="nav-btn"
-              >
-                Show Model
-              </Link>
-            </nav>
+            <Link
+              to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
+              className="btn-show-model"
+            >
+              Show Model
+            </Link>
           )}
         </div>
 

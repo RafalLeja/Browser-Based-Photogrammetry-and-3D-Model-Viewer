@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MODELS_LIST } from '../data/models';
+import './gallery.css';
 
 interface GalleryModel {
   id: string;
@@ -66,10 +67,11 @@ export function Gallery() {
 
       <section className="filters-section">
         <div className="search-box">
-          <label>SEARCH COLLECTION</label>
+          <label htmlFor="gallery-search">SEARCH COLLECTION</label>
           <div className="input-wrapper">
             <input
-              type="text"
+              id="gallery-search"
+              type="search"
               placeholder="Search by title, type, or period"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -78,8 +80,9 @@ export function Gallery() {
         </div>
 
         <div className="sort-box">
-          <label>SORT BY</label>
+          <label htmlFor="gallery-sort">SORT BY</label>
           <select
+            id="gallery-sort"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortOption)}
           >

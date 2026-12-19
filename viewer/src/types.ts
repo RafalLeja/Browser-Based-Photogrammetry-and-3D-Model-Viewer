@@ -101,6 +101,14 @@ export interface EnvironmentOptions {
   showBackground?: boolean;
 }
 
+/** A point on screen, in CSS pixels from the canvas's top-left corner. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  /** False when the point is behind the camera. */
+  visible: boolean;
+}
+
 export interface Pin {
   /** Backend annotation id. */
   id: string;
@@ -147,7 +155,13 @@ export interface ViewerEvents {
    * finished, was cleared, or the tool changed). For prompts such as "click the corner".
    */
   pending: { tool: MeasureTool; points: number };
+  /** A pin was clicked, or activated with the keyboard. */
   'pin-click': { id: string };
+  /**
+   * While pin placing is on, the model was clicked: the surface point and its normal, in the
+   * file's own coordinates. The page decides what to do, usually addPin() with a title.
+   */
+  'pin-place': { position: Vec3; normal: Vec3 };
 }
 
 export type Unsubscribe = () => void;
@@ -183,10 +197,26 @@ export interface Viewer {
   /** How ruler labels write lengths. Partial update: `{ unit: 'cm' }` keeps the scale. */
   setUnits(units: Partial<Units>): void;
   readonly units: Units;
-  /** Show a pin. STUB until W05 (stores the pin, draws nothing yet). */
+  /** While on, a click on the model (not a drag) emits 'pin-place'. */
+  enablePinPlacing(on: boolean): void;
+  /**
+   * Replace all pins. They are drawn as numbered buttons in list order, follow the model as the
+   * camera moves, and dim while the model hides them.
+   */
+  setPins(pins: Pin[]): void;
+  /** Add a pin, or replace the one with the same id. */
   addPin(pin: Pin): void;
-  /** Remove a pin. STUB until W05. */
   removePin(id: string): void;
+  /** Highlight one pin, or none. */
+  setActivePin(id: string | null): void;
+  /** Fly the camera to a pin, facing its surface, and highlight it. */
+  focusPin(id: string): void;
+
+  /**
+   * Where a point of the model, in the file's own coordinates (like pins), appears on the
+   * canvas, for example to place the page's own label there. Null before the first load().
+   */
+  toScreen(point: Vec3): ScreenPoint | null;
   /** Subscribe to an event. Returns a function that unsubscribes. */
   on<K extends keyof ViewerEvents>(type: K, handler: (event: ViewerEvents[K]) => void): Unsubscribe;
   /** Stop rendering, free GPU memory, remove listeners and the canvas. */
