@@ -58,7 +58,7 @@ class ModelDB(Base):
     file_url = Column(String, nullable=False)
     thumbnail_url = Column(String, nullable=True)
     tags = Column(JSON, default=list)
-    created_at = Column(DateTime, default=datetime.now())
+    created_at = Column(DateTime, default=datetime.now)
 
 
 Base.metadata.create_all(bind=engine)
