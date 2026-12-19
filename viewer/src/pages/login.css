@@ -91,7 +91,7 @@
 }
 
 .login-container button[type="submit"].nav-btn:hover {
-    background: linear-gradient(135deg, var(--accent, #d96b43) 0%, var(--accent-hover, #c25832) 100%);
+    background: linear-gradient(135deg, #b9532e 0%, #a3471f 100%); /* white text stays at least 4.8:1 */
     box-shadow: 0 8px 24px rgba(217, 107, 67, 0.32);
     transform: translateY(-1px);
 }

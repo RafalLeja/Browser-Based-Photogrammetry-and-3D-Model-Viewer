@@ -287,20 +287,18 @@ export function Upload({ user, onSignedOut }: UploadProps) {
           </div>
 
           <div className="filter-tabs">
-            <button onClick={() => setFilter('ALL')} disabled={filter === 'ALL'}>All</button>
-            <button onClick={() => setFilter('ACTIVE')} disabled={filter === 'ACTIVE'}>Active</button>
-            <button onClick={() => setFilter('COMPLETED')} disabled={filter === 'COMPLETED'}>Completed</button>
+            <button type="button" onClick={() => setFilter('ALL')} aria-pressed={filter === 'ALL'}>All</button>
+            <button type="button" onClick={() => setFilter('ACTIVE')} aria-pressed={filter === 'ACTIVE'}>Active</button>
+            <button type="button" onClick={() => setFilter('COMPLETED')} aria-pressed={filter === 'COMPLETED'}>Completed</button>
           </div>
 
           {latestFinishedJob && (
-            <nav className="navigation">
-              <Link
-                to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
-                className="nav-btn"
-              >
-                Show Model
-              </Link>
-            </nav>
+            <Link
+              to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
+              className="btn-show-model"
+            >
+              Show Model
+            </Link>
           )}
         </div>
 

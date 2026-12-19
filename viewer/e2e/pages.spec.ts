@@ -155,5 +155,5 @@ test('an upload shows its steps and opens the model', async ({ page }) => {
   expect(authorization).toBe('Bearer t0k3n');
   await expect(page.locator('.job-meta')).toContainText('JOB #1');
   await expect(page.getByText('0 active jobs')).toBeVisible();
-  await expect(page.locator('.btn-show-model')).toHaveAttribute('href', '/viewer?model=mug_ab12cd');
+  await expect(page.locator('.job-card .btn-show-model')).toHaveAttribute('href', '/viewer?model=mug_ab12cd');
 });

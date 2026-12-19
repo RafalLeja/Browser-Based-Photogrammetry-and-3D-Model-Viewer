@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import { Gallery } from './pages/gallery';
 import { Login } from './pages/login';
 import { NotFound } from './pages/notfound';
 import { Upload } from './pages/upload';
+import { CubeIcon } from './pages/viewer-icons';
 import { ViewerPage } from './pages/viewerpage';
 import './app.css';
 import type { User } from './types/user';
@@ -37,13 +38,17 @@ function Shell() {
   return (
     <div className={pathname === '/viewer' ? 'app-container app-container--viewer' : 'app-container'}>
       <header className="header">
-        <div className="logo">
-          <span className="icon-placeholder">⬡</span> Browser-Based Photogrammetry and 3D Model Viewer
-        </div>
+        <Link to="/" className="logo" aria-label="Browser-Based Photogrammetry and 3D Model Viewer, home">
+          <span className="logo-mark"><CubeIcon /></span>
+          <span className="logo-text">
+            <span className="logo-sub">Browser-Based</span>
+            <span className="logo-title">Photogrammetry and 3D Model Viewer</span>
+          </span>
+        </Link>
 
         <nav className="navigation">
-          <Link to="/" className="nav-btn">Gallery</Link>
-          {user && <Link to="/upload" className="nav-btn">Upload / Status</Link>}
+          <NavLink to="/" end className="nav-btn">Gallery</NavLink>
+          {user && <NavLink to="/upload" className="nav-btn">Upload / Status</NavLink>}
         </nav>
 
         <div className="user-profile">
