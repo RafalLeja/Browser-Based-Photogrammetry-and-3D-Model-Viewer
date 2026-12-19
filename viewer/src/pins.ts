@@ -113,3 +113,33 @@ export function pinViewpoint(point: Vec3, normal: Vec3, viewDirection: Vec3, dis
   const blend = Math.hypot(n[0], n[1], n[2]) > 0 ? unit([0.75 * n[0] + 0.25 * v[0], 0.75 * n[1] + 0.25 * v[1], 0.75 * n[2] + 0.25 * v[2]]) : v;
   return [point[0] + blend[0] * distance, point[1] + blend[1] * distance, point[2] + blend[2] * distance];
 }
+
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const times = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+
+/**
+ * The camera's position at `t` (0 to 1) of a flight from `from` to `to`. It turns around
+ * `center`, the model's centre, while its distance from the centre changes evenly, so a flight
+ * to the far side goes around the model instead of through it. Between opposite sides it turns
+ * around the up axis: sideways at the same height, never under the floor.
+ */
+export function flightPoint(from: Vec3, to: Vec3, center: Vec3, t: number): Vec3 {
+  const a = minus(from, center);
+  const b = minus(to, center);
+  if (length(a) < 1e-9 || length(b) < 1e-9) return [0, 1, 2].map((i) => from[i] + (to[i] - from[i]) * t) as Vec3;
+  const start = times(a, 1 / length(a));
+  const end = times(b, 1 / length(b));
+  let axis = cross(start, end);
+  if (length(axis) < 1e-9) {
+    // Same or opposite direction: turn around up (or x when looking straight down) instead.
+    const up: Vec3 = Math.abs(start[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0];
+    axis = minus(up, times(start, dot(up, start)));
+  }
+  const side = cross(times(axis, 1 / length(axis)), start);
+  const turn = Math.acos(Math.min(1, Math.max(-1, dot(start, end)))) * t;
+  const radius = length(a) + (length(b) - length(a)) * t;
+  return [0, 1, 2].map((i) => center[i] + (start[i] * Math.cos(turn) + side[i] * Math.sin(turn)) * radius) as Vec3;
+}

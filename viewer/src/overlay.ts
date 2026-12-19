@@ -3,13 +3,7 @@
 // elements. Class names are public: .vw-overlay .vw-measure .vw-measure-label .vw-dot, plus
 // .vw-surface and .vw-surface-label for a distance's path over the surface, and .vw-pending on
 // the line and dots of a measurement still waiting for clicks.
-
-export interface ScreenPoint {
-  x: number;
-  y: number;
-  /** False when the point is behind the camera. */
-  visible: boolean;
-}
+import type { ScreenPoint } from './types';
 
 export interface MeasureView {
   /**

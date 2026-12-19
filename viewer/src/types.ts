@@ -101,6 +101,14 @@ export interface EnvironmentOptions {
   showBackground?: boolean;
 }
 
+/** A point on screen, in CSS pixels from the canvas's top-left corner. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  /** False when the point is behind the camera. */
+  visible: boolean;
+}
+
 export interface Pin {
   /** Backend annotation id. */
   id: string;
@@ -203,6 +211,12 @@ export interface Viewer {
   setActivePin(id: string | null): void;
   /** Fly the camera to a pin, facing its surface, and highlight it. */
   focusPin(id: string): void;
+
+  /**
+   * Where a point of the model, in the file's own coordinates (like pins), appears on the
+   * canvas, for example to place the page's own label there. Null before the first load().
+   */
+  toScreen(point: Vec3): ScreenPoint | null;
   /** Subscribe to an event. Returns a function that unsubscribes. */
   on<K extends keyof ViewerEvents>(type: K, handler: (event: ViewerEvents[K]) => void): Unsubscribe;
   /** Stop rendering, free GPU memory, remove listeners and the canvas. */

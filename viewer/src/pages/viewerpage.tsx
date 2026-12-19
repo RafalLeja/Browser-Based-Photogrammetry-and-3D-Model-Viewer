@@ -165,6 +165,10 @@ export function ViewerPage() {
         return;
       }
       activeViewer = viewer;
+      // The end-to-end tests drive the viewer through this handle: dev server or ?e2e only.
+      if (import.meta.env.DEV || new URLSearchParams(location.search).has('e2e')) {
+        (window as { __viewer?: Viewer }).__viewer = viewer;
+      }
 
       statusObj.backend = viewer.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2';
       renderStatus();
@@ -436,6 +440,7 @@ export function ViewerPage() {
       window.removeEventListener('drop', onDrop);
       gui?.destroy();
       activeViewer?.dispose();
+      delete (window as { __viewer?: Viewer }).__viewer;
     };
   }, []);
 

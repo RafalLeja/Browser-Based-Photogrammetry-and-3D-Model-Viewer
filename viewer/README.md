@@ -41,13 +41,14 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.resetView()` | implemented: back to the default view of the current model | W02 |
 | `viewer.setAutoRotate(on)` | implemented: one turn in 30 seconds, pauses while the user drags | W02 |
 | `viewer.setLighting(update)` | implemented | W01 |
-| `viewer.setEnvironment(options)` | partial: presets `studio` and `outdoor` missing | W06 |
+| `viewer.setEnvironment(options)` | implemented: an HDR file, or the presets `room`, `studio`, `outdoor` (generated, nothing to download) and `none` | W01, W07 |
 | `viewer.enableMeasure(on, tool?)` | implemented: `'distance'` (2 clicks: straight line, plus the path over the surface where longer), `'angle'` (3 clicks, corner 2nd), `'height'` (2 clicks: vertical, level, slope) | W06 |
 | `viewer.clearMeasurements()` | implemented; `load()` does it too | W06 |
 | `viewer.setUnits(units)` / `viewer.units` | implemented: `scale` is metres per model unit (`null` until a scan is calibrated), `unit` is `'auto'`, `'mm'`, `'cm'` or `'m'` | W06 |
 | `viewer.setPins(pins)` / `viewer.addPin(pin)` / `viewer.removePin(id)` | implemented: numbered buttons over the model in list order, dimmed while the model hides them | W05 |
 | `viewer.enablePinPlacing(on)` | implemented: while on, a click on the model emits `pin-place`; while the measure tool is also on, it takes the click | W05 |
 | `viewer.setActivePin(id)` / `viewer.focusPin(id)` | implemented: highlight a pin; fly the camera to it, facing its surface | W05 |
+| `viewer.toScreen(point)` | implemented: a point in the file's own coordinates to CSS pixels on the canvas, for the page's own labels; `null` before the first model | W07 |
 | `viewer.on(type, handler)` | implemented, returns an unsubscribe function | W01 |
 | `viewer.dispose()` | implemented, a second call does nothing | W01 |
 
@@ -67,8 +68,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `LightingUpdate.keyLight` | `{ intensity, color, direction }`, all optional | implemented | W01 |
 | `LightingUpdate.groundShadow` | `{ opacity }`, 0 hides the shadow, 1 is the darkest, starts at 0.5 | implemented | W02 |
 | `EnvironmentOptions.hdrUrl` | `string`, takes precedence over `preset` | implemented | W01 |
-| `EnvironmentOptions.preset` | `'room'`, `'none'` | implemented | W01 |
-| `EnvironmentOptions.preset` | `'studio'`, `'outdoor'` | not implemented: logs a warning and keeps the current environment | W06 |
+| `EnvironmentOptions.preset` | `'room'`, `'studio'`, `'outdoor'`, `'none'` | implemented | W01, W07 |
 | `EnvironmentOptions.intensity` | `number`, starts at 1 | implemented | W01 |
 | `EnvironmentOptions.showBackground` | `boolean`, starts as `false`: the canvas is transparent | implemented | W01 |
 
@@ -92,6 +92,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 - **Transparent canvas:** the viewer draws only the model and its shadow. The container's CSS background is what shows behind them. `showBackground: true` shows the HDR panorama instead.
 - **Camera fit:** the whole model fits in any container shape, including a tall, narrow panel, with a 20 % margin. When the container resizes, the camera refits, until the user first drags or zooms. From then on their view stays. `load()` and `resetView()` give the framing back to the viewer.
 - **Camera limits:** panning keeps the orbit centre within one model radius of the model's centre, so the model cannot be lost. The mouse wheel zooms towards the pointer.
+- **Solid models:** the camera cannot enter a mesh. Zooming, turning and panning stop just before the surface, and a flight to a pin goes around the model, not through it. Point clouds are not solid: the camera may fly into them.
 - **PLY files:** a PLY with faces (the pipeline's Poisson mesh) becomes a lit mesh with its vertex colours, and normals are computed when the file has none. A PLY without faces (a sparse export) becomes a 1-pixel point cloud: WebGPU draws no bigger points.
 - **Failed load:** `load()` rejects and emits `error` with `code: 'load'`, and the current model stays on screen. If the server answered, `httpStatus` holds its status (404, 401, ...). A model whose vertex positions are NaN or infinite fails the same way.
 - **Overlapping loads:** a newer `load()`, or `dispose()`, cancels the download in progress. The replaced call rejects with an `Error` whose `name` is `'AbortError'` and emits no `error` event. Handle it with `if (error.name === 'AbortError') return;`.

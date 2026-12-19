@@ -1,5 +1,6 @@
-// One of three files that import three (with model.ts and shadow.ts). The frontend talks
-// only to the public API in types.ts, so it never depends on Three.js types.
+// One of the files that import three (with model.ts, shadow.ts, collision.ts and
+// environments.ts). The frontend talks only to the public API in types.ts, so it never depends
+// on Three.js types.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
@@ -8,13 +9,15 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 
+import { crossesSurface } from './collision';
+import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
 import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLength } from './measure';
 import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
-import { Overlay, type MeasureView, type ScreenPoint } from './overlay';
-import { PinLayer, pinViewpoint, type PinView } from './pins';
+import { Overlay, type MeasureView } from './overlay';
+import { PinLayer, flightPoint, pinViewpoint, type PinView } from './pins';
 import { ContactShadow } from './shadow';
 import { surfacePath } from './surface';
 import type {
@@ -26,6 +29,7 @@ import type {
   MeasureTool,
   Pin,
   RendererBackend,
+  ScreenPoint,
   ToneMappingName,
   Units,
   Unsubscribe,
@@ -149,6 +153,11 @@ class ViewerImpl implements Viewer {
   private lastOcclusion = 0;
   /** A camera move to a pin in progress, in world space. */
   private flight: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; start: number } | null = null;
+  // Reused every frame by the check that keeps the camera out of the model.
+  private readonly cameraBefore = new THREE.Vector3();
+  private readonly targetBefore = new THREE.Vector3();
+  private readonly move = new THREE.Line3();
+  private readonly closest = new THREE.Vector3();
   private disposed = false;
   /** Belongs to the newest load(). Aborting it cancels that download. */
   private loadManager: THREE.LoadingManager | null = null;
@@ -183,6 +192,9 @@ class ViewerImpl implements Viewer {
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
+    // Screen readers announce the canvas as one picture with this description.
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Interactive 3D model. Drag to turn, right-drag to move, scroll to zoom.');
     container.appendChild(canvas);
     this.overlay = new Overlay(container); // After the canvas, so it lies on top.
     // After the overlay, so the pins lie on top of measure lines too.
@@ -207,6 +219,22 @@ class ViewerImpl implements Viewer {
     this.controls.zoomToCursor = true;
     // A grab hand over the canvas shows that the model can be dragged.
     this.controls.cursorStyle = 'grab';
+    // The camera stays outside the model. The controls also move it from inside their own input
+    // handlers, so the check wraps update(), which every move goes through.
+    const update = this.controls.update.bind(this.controls);
+    this.controls.update = (deltaTime?: number | null) => {
+      this.cameraBefore.copy(this.camera.position);
+      this.targetBefore.copy(this.controls.target);
+      const changed = update(deltaTime);
+      // Every move counts, even one too small for `changed`: a glide's tail adds up. A flight is
+      // planned around the model, so only the user's own moves are checked.
+      if (!this.flight && this.entersModel(this.cameraBefore, this.camera.position)) {
+        this.camera.position.copy(this.cameraBefore);
+        this.controls.target.copy(this.targetBefore);
+        this.camera.lookAt(this.controls.target);
+      }
+      return changed;
+    };
     // 'start' fires on the first pointer or wheel input of a gesture.
     this.controls.addEventListener('start', () => {
       this.userMovedCamera = true;
@@ -254,7 +282,8 @@ class ViewerImpl implements Viewer {
     this.resizeObserver = new ResizeObserver(resize);
     this.resizeObserver.observe(container);
 
-    // Damping needs controls.update() every frame. Render-on-demand comes in W07.
+    // Damping needs controls.update() every frame.
+    // shortcut: draws every frame even when idle; render on demand once battery use matters.
     // The timer measures the time between frames, so auto-rotate turns at the same speed on a
     // 60 Hz and a 120 Hz display. connect() makes it ignore time spent in a background tab.
     this.timer.connect(document);
@@ -346,6 +375,7 @@ class ViewerImpl implements Viewer {
     this.shadow.update(this.renderer, this.scene, this.modelRoot, box);
 
     this.modelSphere = new THREE.Sphere(center, radius);
+    this.flight = null; // A flight to a pin of the old model would pull the camera off the new one.
     this.placeCamera(DEFAULT_VIEW_DIRECTION);
 
     const info: ModelInfo = {
@@ -425,6 +455,7 @@ class ViewerImpl implements Viewer {
     this.measureEnabled = on;
     this.measureTool = tool;
     if (drop) this.setPending([]);
+    this.updateCursor();
   }
 
   clearMeasurements(): void {
@@ -446,6 +477,7 @@ class ViewerImpl implements Viewer {
 
   enablePinPlacing(on: boolean): void {
     this.placingPins = on;
+    this.updateCursor();
   }
 
   setPins(pins: Pin[]): void {
@@ -585,9 +617,15 @@ class ViewerImpl implements Viewer {
         this.replaceEnvironment(null, null);
         break;
       case 'studio':
-      case 'outdoor':
-        console.warn('[viewer] preset "studio"/"outdoor" not implemented yet (W06)');
+      case 'outdoor': {
+        this.envRequest++;
+        const scene = preset === 'studio' ? studioScene() : outdoorScene();
+        // A little blur turns the small, very bright lights into soft light without sparkles.
+        const target = this.pmrem.fromScene(scene, 0.04);
+        disposeScene(scene);
+        this.replaceEnvironment(target, null);
         break;
+      }
     }
   }
 
@@ -703,6 +741,36 @@ class ViewerImpl implements Viewer {
     this.overlay.render(views);
   }
 
+  toScreen(point: Vec3): ScreenPoint | null {
+    const model = this.modelRoot.children[0];
+    if (!model) return null;
+    model.updateWorldMatrix(true, false); // Right after load() nothing has been drawn yet.
+    return this.project(model.localToWorld(new THREE.Vector3(...point)));
+  }
+
+  /** True when moving the camera from `from` to `to` would touch the model's surface. */
+  private entersModel(from: THREE.Vector3, to: THREE.Vector3): boolean {
+    if (!this.modelSphere) return false;
+    // Twice the near plane, so the surface is never cut open by it.
+    const margin = this.camera.near * 2;
+    // A move that stays clear of the bounding sphere cannot touch the model: no raycast, and
+    // no BVH build for a big scan until the camera really comes close.
+    const { center, radius } = this.modelSphere;
+    if (this.move.set(from, to).closestPointToPoint(center, true, this.closest).distanceTo(center) > radius + margin) {
+      return false;
+    }
+    this.ensureBvh();
+    return crossesSurface(this.modelRoot, from, to, margin, this.raycaster);
+  }
+
+  /** A crosshair while a click sets a point or a pin, the grab hand otherwise. */
+  private updateCursor(): void {
+    const aiming = this.measureEnabled || this.placingPins;
+    // 'auto' stops the controls from switching to their grab hand during a drag.
+    this.controls.cursorStyle = aiming ? 'auto' : 'grab';
+    if (aiming) this.renderer.domElement.style.cursor = 'crosshair';
+  }
+
   /** A world point in CSS pixels from the canvas's top-left corner. */
   private project(world: THREE.Vector3): ScreenPoint {
     const ndc = world.clone().project(this.camera);
@@ -745,10 +813,11 @@ class ViewerImpl implements Viewer {
   }
 
   private flyStep(): void {
-    if (!this.flight) return;
+    if (!this.flight || !this.modelSphere) return;
     const t = Math.min(1, (performance.now() - this.flight.start) / FLIGHT_MS);
     const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // Ease in and out.
-    this.camera.position.lerpVectors(this.flight.from[0], this.flight.to[0], eased);
+    const { from, to } = this.flight;
+    this.camera.position.set(...flightPoint(toVec3(from[0]), toVec3(to[0]), toVec3(this.modelSphere.center), eased));
     this.controls.target.lerpVectors(this.flight.from[1], this.flight.to[1], eased);
     if (t === 1) this.flight = null;
   }
