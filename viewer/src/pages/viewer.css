@@ -1,0 +1,601 @@
+/* The viewer page: a full-size 3D stage with floating glass panels over it.
+   Contrast on the panel: text 15.7:1, muted 7.8:1, accent 5.2:1; ink text on accent fills 5.3:1. */
+.vp {
+  --vp-panel: rgb(20 21 26 / 0.78);
+  --vp-panel-solid: #17181d;
+  --vp-line: rgb(243 241 236 / 0.14);
+  --vp-hover: rgb(243 241 236 / 0.1);
+  --vp-text: #f3f1ec;
+  --vp-muted: #a9acb8;
+  --vp-accent: #d96b43;
+  --vp-ink: #14151a;
+  --vp-amber: #ffc94d;
+  --vp-ease: cubic-bezier(0.2, 0, 0, 1);
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  color: var(--vp-text);
+  font-size: 14px;
+  line-height: 1.45;
+  background: radial-gradient(ellipse at 50% 35%, #2b2d34 0%, #16171b 60%, #0e0f12 100%);
+}
+
+/* app.css sets a font on every element, so the page sets its own on every element too. */
+.vp,
+.vp * {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.vp-stage {
+  position: absolute;
+  inset: 0;
+}
+
+.vp-glass {
+  background: var(--vp-panel);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--vp-line);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .vp-glass {
+    background: var(--vp-panel-solid);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .vp-glass {
+    background: var(--vp-panel-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Model chip, top left. */
+.vp-chip {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  max-width: min(420px, calc(100% - 32px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: var(--vp-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-chip-title {
+  flex-basis: 100%;
+  overflow: hidden;
+  color: var(--vp-text);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-badge {
+  padding: 0 8px;
+  border: 1px solid var(--vp-line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+/* Hint: what to click next. Empty, it shrinks to nothing but stays a live region. */
+.vp-hint {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.vp-hint:empty {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+/* Notices and the drop message sit above the dock. */
+.vp-notice {
+  position: absolute;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
+}
+
+.vp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.vp-drop {
+  position: absolute;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--vp-accent);
+  border-radius: 16px;
+  background: rgb(20 21 26 / 0.6);
+  font-size: 16px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Loading and error, in the middle of the stage. */
+.vp-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 8px;
+  width: 220px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-loading-track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--vp-line);
+}
+
+.vp-loading-fill {
+  display: block;
+  height: 100%;
+  background: var(--vp-accent);
+  transition: width 150ms linear;
+}
+
+.vp-loading-fill[data-indeterminate] {
+  width: 40%;
+  animation: vp-slide 1.1s var(--vp-ease) infinite;
+}
+
+@keyframes vp-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.vp-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, calc(100% - 32px));
+  padding: 20px;
+  border-radius: 14px;
+}
+
+.vp-error h2 {
+  margin-bottom: 8px;
+  font-size: 17px;
+}
+
+.vp-error p {
+  color: var(--vp-muted);
+  overflow-wrap: anywhere;
+}
+
+.vp-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+
+/* Buttons and links. */
+.vp-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--vp-line);
+  border-radius: 8px;
+  background: rgb(243 241 236 / 0.06);
+  color: var(--vp-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms var(--vp-ease);
+}
+
+.vp-btn:hover {
+  background: var(--vp-hover);
+}
+
+.vp-btn--primary {
+  border-color: transparent;
+  background: var(--vp-accent);
+  color: var(--vp-ink);
+}
+
+.vp-btn--primary:hover {
+  background: #e47e59;
+}
+
+.vp-link {
+  color: var(--vp-text);
+  text-underline-offset: 3px;
+}
+
+.vp-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vp-muted);
+  cursor: pointer;
+}
+
+.vp-icon-btn:hover {
+  background: var(--vp-hover);
+  color: var(--vp-text);
+}
+
+.vp-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.vp :is(button, a, select, input):focus-visible {
+  outline: 2px solid var(--vp-accent);
+  outline-offset: 2px;
+}
+
+/* Tool dock, bottom centre. */
+.vp-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 16px;
+}
+
+.vp-dock-sep {
+  width: 1px;
+  height: 24px;
+  margin: 0 4px;
+  background: var(--vp-line);
+}
+
+.vp-dock-btn {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vp-text);
+  cursor: pointer;
+  transition: background-color 150ms var(--vp-ease), color 150ms var(--vp-ease);
+}
+
+.vp-dock-btn:hover {
+  background: var(--vp-hover);
+}
+
+.vp-dock-btn:is([aria-pressed='true'], [aria-expanded='true']) {
+  background: var(--vp-accent);
+  color: var(--vp-ink);
+}
+
+.vp-dock-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--vp-panel-solid);
+  color: var(--vp-text);
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--vp-ease);
+}
+
+.vp-dock-btn:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .vp-dock-btn::after {
+    display: none;
+  }
+}
+
+/* Panel, right; a bottom sheet on phones. Closing waits for the slide before hiding. */
+.vp-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 320px;
+  max-height: calc(100% - 100px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  transition: transform 220ms var(--vp-ease), opacity 220ms var(--vp-ease), visibility 0s;
+}
+
+.vp-panel[data-open='false'] {
+  transform: translateX(12px);
+  opacity: 0;
+  visibility: hidden;
+  transition: transform 220ms var(--vp-ease), opacity 220ms var(--vp-ease), visibility 0s 220ms;
+}
+
+.vp-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--vp-line);
+}
+
+.vp-tabs [role='tab'] {
+  flex: 1;
+  min-height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vp-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms var(--vp-ease), color 150ms var(--vp-ease);
+}
+
+.vp-tabs [role='tab']:hover {
+  color: var(--vp-text);
+}
+
+.vp-tabs [role='tab'][aria-selected='true'] {
+  background: var(--vp-hover);
+  color: var(--vp-text);
+  box-shadow: inset 0 -2px 0 var(--vp-accent);
+}
+
+.vp-tabpanel {
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.vp-field {
+  display: grid;
+  gap: 6px;
+}
+
+.vp-field label {
+  color: var(--vp-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.vp :is(select, input) {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--vp-line);
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.25);
+  color: var(--vp-text);
+  font-size: 14px;
+}
+
+.vp :is(option, optgroup) {
+  background: var(--vp-panel-solid);
+  color: var(--vp-text);
+}
+
+.vp-empty {
+  color: var(--vp-muted);
+}
+
+/* Help dialog. */
+.vp-help {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  margin: auto;
+  padding: 20px;
+  border-radius: 14px;
+  color: var(--vp-text);
+}
+
+.vp-help::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.vp-help h2 {
+  margin-bottom: 12px;
+  font-size: 17px;
+}
+
+.vp-help table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.vp-help :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vp-line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.vp-help thead th {
+  color: var(--vp-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vp-help td {
+  color: var(--vp-muted);
+}
+
+.vp-help form {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.vp kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--vp-line);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  color: var(--vp-text);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* The engine's pins and ruler labels, in the page's colours. */
+.vp .vw-pin {
+  border-color: var(--vp-text);
+  background: rgb(20 21 26 / 0.88);
+  color: var(--vp-text);
+}
+
+.vp .vw-pin:is(:hover, [data-active]) {
+  background: var(--vp-accent);
+  color: var(--vp-ink);
+}
+
+.vp .vw-pin:focus-visible {
+  outline-color: var(--vp-accent);
+}
+
+.vp .vw-measure-label {
+  background: rgb(20 21 26 / 0.88);
+  color: var(--vp-text);
+  font: 500 13px/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.vp .vw-surface-label {
+  color: var(--vp-amber);
+}
+
+@media (max-width: 1100px) {
+  .vp-hint {
+    top: 92px;
+  }
+}
+
+@media (max-width: 720px) {
+  .vp-chip {
+    top: 8px;
+    right: 8px;
+    left: 8px;
+    max-width: none;
+    flex-wrap: nowrap;
+    padding: 8px 12px;
+  }
+
+  .vp-chip-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .vp-chip-triangles,
+  .vp-badge {
+    display: none;
+  }
+
+  .vp-chip-size {
+    white-space: nowrap;
+  }
+
+  .vp-hint {
+    top: 60px;
+  }
+
+  .vp-dock {
+    bottom: 8px;
+    gap: 0;
+    padding: 4px;
+  }
+
+  .vp-dock-sep {
+    display: none;
+  }
+
+  .vp-dock-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .vp-panel {
+    top: auto;
+    right: 8px;
+    bottom: 60px;
+    left: 8px;
+    width: auto;
+    max-height: 55%;
+    border-radius: 16px;
+  }
+
+  .vp-panel[data-open='false'] {
+    transform: translateY(12px);
+  }
+
+  .vp-notice {
+    bottom: 60px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vp *,
+  .vp *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

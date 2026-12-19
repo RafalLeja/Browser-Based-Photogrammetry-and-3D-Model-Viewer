@@ -16,6 +16,7 @@ npm test            # Unit tests, with Node's built-in test runner
 npm run typecheck   # Type-check the source and the tests
 npm run build       # Type-check, then build into dist/
 npm run check       # Type-check, tests and build. Run it before committing.
+npm run e2e         # Browser tests with Playwright: the pages, the 3D behaviour and the viewer page
 ```
 
 `index.html` is the frontend's entry page (React). Its `/viewer` route, in `src/pages/viewerpage.tsx`, embeds the viewer.
@@ -23,9 +24,33 @@ npm run check       # Type-check, tests and build. Run it before committing.
 On the viewer page:
 
 - Add `?webgl` to the URL to force the WebGL 2 fallback.
-- Drop a `.glb` or `.ply` file anywhere on the page to load it. This is the quickest way to test a pipeline export. A dropped `.ply` is flipped with `up: [0, -1, 0]`, because COLMAP's +Y points down.
+- Drop a `.glb`, `.gltf` or `.ply` file anywhere on the page to open it; other files are refused with a message. This is the quickest way to test a pipeline export. A dropped `.ply` is flipped with `up: [0, -1, 0]`, because COLMAP's +Y points down.
 - The model "eagle (pipeline PLY)" is Rafał's pipeline output (`public/models/eagle-dense.ply`, 3.2 million triangles). Its `up` is the normal of the ground it stands on, measured with PCA, so it stands level.
-- The model "missing file (error test)" fails on purpose, so you can see how an error looks.
+- Open `/viewer?model=errorTest` to see how a failed load looks: that model's file is missing on purpose.
+
+## The viewer page
+
+![The viewer page: model chip, step hint, panel and tool dock](../docs/images/viewer/w07/viewer-page.png)
+
+- **Model chip** (top left): the model's name, its triangles, its real size ("Size not set" for a scan until it is calibrated) and the renderer in use (WebGPU or WebGL 2).
+- **Tool dock** (bottom): Move, Distance, Angle, Height and Pin, then Reset view, Auto-turn, Fullscreen, Panel and Help. Hover a button to see its name and key.
+- **Hint** (top): what to click next while a tool is on.
+- **Panel** (right, a bottom sheet on phones): the Scene, Measure and Pins tabs. The left and right arrow keys move between the tabs.
+- **States**: a loading bar while a model downloads; a card with Try again, Choose another model and Back to the gallery when a model cannot be opened; a notice for an unknown `?model=` id or a file that cannot be opened.
+
+| Key | Action |
+| --- | --- |
+| V | Move: look around without measuring |
+| D, A, H | Distance, Angle, Height |
+| P | Place pins |
+| Esc | Cancel a started measurement; press it again to go back to Move |
+| R | Reset view |
+| T | Auto-turn |
+| F | Full screen |
+| I | Show or hide the panel |
+| ? | Help, with all the mouse, touch and keyboard controls |
+
+The keys do nothing while you type in a field, or while Ctrl, Alt or Cmd is held.
 
 ## API reference
 
@@ -156,8 +181,10 @@ viewer/
 │  ├─ loading.ts       Model format, progress payload and error helpers
 │  ├─ framing.ts       Camera distance maths
 │  ├─ main.tsx, app.tsx, app.css   Frontend shell and routes
-│  └─ pages/           Frontend pages: gallery, viewer page with lil-gui controls
-└─ test/               Unit tests for events.ts, model.ts, loading.ts and framing.ts
+│  └─ pages/           Frontend pages: gallery, upload, sign-in, and the viewer page with its
+│                      tool dock and panel (viewer-parts.tsx, viewer-text.ts, viewer.css)
+├─ test/               Unit tests (Node's test runner)
+└─ e2e/                Browser tests (Playwright) with models generated in the test code
 ```
 
 Only `viewer.ts`, `model.ts` and `shadow.ts` import three. `loading.ts` and `framing.ts` have no three import, so Node tests them without a browser.
