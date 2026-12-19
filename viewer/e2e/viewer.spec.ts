@@ -3,7 +3,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec3 } from '../src/types.ts';
 import { boxGlb } from './fixtures.ts';
-import { canvasBox, centerOf, clickPoint, drag, loadFixture, openViewer, serveFixtures, settle, toScreen } from './helpers.ts';
+import { canvasBox, centerOf, clickPoint, drag, dropFile, loadFixture, openViewer, serveFixtures, settle, toScreen } from './helpers.ts';
 
 const CORNERS: Vec3[] = [-0.5, 0.5].flatMap((x) => [0, 0.5].flatMap((y) => [-0.125, 0.125].map((z): Vec3 => [x, y, z])));
 const FRONT: Vec3 = [0, 0.25, 0.125];
@@ -23,23 +23,6 @@ async function openBox(page: Page) {
 
 async function corners(page: Page) {
   return Promise.all(CORNERS.map((corner) => toScreen(page, corner)));
-}
-
-/** Drops a file with these bytes on the stage, the way a file dragged from the desktop arrives. */
-async function dropFile(page: Page, name: string, bytes: Buffer) {
-  const dataTransfer = await page.evaluateHandle(
-    async ({ name, data }) => {
-      const blob = await (await fetch(`data:application/octet-stream;base64,${data}`)).blob();
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([blob], name));
-      return transfer;
-    },
-    { name, data: bytes.toString('base64') },
-  );
-  await page.dispatchEvent('.vp-stage', 'dragover', { dataTransfer });
-  await expect(page.getByText('Drop a .glb, .gltf or .ply file to open it')).toBeVisible();
-  await page.dispatchEvent('.vp-stage', 'drop', { dataTransfer });
-  await expect(page.getByText('Drop a .glb, .gltf or .ply file to open it')).toBeHidden();
 }
 
 test('the page shows stage, chip, dock and panel without console errors', async ({ page }) => {

@@ -1,12 +1,12 @@
 // The pieces of the viewer page that only show state and report clicks. The page owns the state.
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { Link } from 'react-router-dom';
-import type { LoadOptions, RendererBackend } from '../index';
+import type { LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
 import {
   AngleIcon, CloseIcon, DistanceIcon, FullscreenIcon, HeightIcon, HelpIcon, MoveIcon, PanelIcon, PinIcon, ResetIcon,
-  TurnIcon,
+  TrashIcon, TurnIcon,
 } from './viewer-icons';
-import type { Shortcut, Tool } from './viewer-text';
+import { resultText, type Result, type Shortcut, type Tool } from './viewer-text';
 
 /** A model the page can open: from the samples, the backend, or a dropped file. */
 export interface Entry {
@@ -185,7 +185,7 @@ export function ModelPicker({ ref, current, uploads, samples, onPick }: ModelPic
       <label htmlFor="vp-model">Model</label>
       <select id="vp-model" ref={ref} value={value} onChange={(event) => onPick(event.target.value)}>
         {/* A dropped file or a test model is not in the lists; it shows as the current choice. */}
-        {!listed && <option value={value} disabled>{current?.title ?? 'Loading…'}</option>}
+        {!listed && <option value={value} disabled>{current ? 'Other file' : 'Loading…'}</option>}
         {uploads.length > 0 && <optgroup label="Your uploads">{options(uploads)}</optgroup>}
         <optgroup label="Samples">{options(samples)}</optgroup>
       </select>
@@ -288,5 +288,230 @@ export function HelpDialog({ ref }: { ref: Ref<HTMLDialogElement> }) {
         <button className="vp-btn vp-btn--primary">Close</button>
       </form>
     </dialog>
+  );
+}
+
+export const ENVIRONMENT_NAMES = ['Studio HDR', 'Studio', 'Outdoor', 'Room', 'None'] as const;
+export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
+
+/** What the Scene tab sets; the page passes each change on to the viewer. */
+export interface SceneSettings {
+  environment: EnvironmentName;
+  showBackground: boolean;
+  environmentStrength: number;
+  exposure: number;
+  toneMapping: ToneMappingName;
+  keyLight: number;
+  keyLightColor: string;
+  groundShadow: number;
+}
+
+const TONE_MAPPINGS: [ToneMappingName, string][] = [
+  ['neutral', 'Neutral'],
+  ['aces', 'ACES filmic'],
+  ['agx', 'AgX'],
+  ['none', 'None'],
+];
+
+interface RangeProps {
+  id: string;
+  label: string;
+  max: number;
+  value: number;
+  onChange: (value: number) => void;
+}
+
+function Range({ id, label, max, value, onChange }: RangeProps) {
+  return (
+    <div className="vp-field">
+      <div className="vp-range-head">
+        <label htmlFor={id}>{label}</label>
+        <output id={`${id}-value`} htmlFor={id}>{value.toFixed(2)}</output>
+      </div>
+      <input id={id} type="range" min={0} max={max} step={0.01} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+    </div>
+  );
+}
+
+export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
+  // Only the HDR environment is a picture; the others are lighting without a backdrop.
+  const hasBackground = settings.environment === 'Studio HDR';
+  return (
+    <div className="vp-stack">
+      {picker}
+      <div className="vp-field">
+        <label htmlFor="vp-environment">Environment</label>
+        <select id="vp-environment" value={settings.environment} onChange={(event) => onChange({ environment: event.target.value as EnvironmentName })}>
+          {ENVIRONMENT_NAMES.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </div>
+      <div className="vp-check">
+        <input
+          id="vp-background"
+          type="checkbox"
+          checked={settings.showBackground}
+          disabled={!hasBackground}
+          aria-describedby={hasBackground ? undefined : 'vp-background-note'}
+          onChange={(event) => onChange({ showBackground: event.target.checked })}
+        />
+        <label htmlFor="vp-background">Show background</label>
+        {!hasBackground && <p id="vp-background-note" className="vp-note">Only Studio HDR has a background picture.</p>}
+      </div>
+      <Range id="vp-environment-strength" label="Environment strength" max={3} value={settings.environmentStrength} onChange={(environmentStrength) => onChange({ environmentStrength })} />
+      <Range id="vp-exposure" label="Exposure" max={3} value={settings.exposure} onChange={(exposure) => onChange({ exposure })} />
+      <div className="vp-field">
+        <label htmlFor="vp-tone">Tone mapping</label>
+        <select id="vp-tone" value={settings.toneMapping} onChange={(event) => onChange({ toneMapping: event.target.value as ToneMappingName })}>
+          {TONE_MAPPINGS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+      <Range id="vp-key" label="Key light strength" max={5} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
+      <div className="vp-field vp-field--inline">
+        <label htmlFor="vp-key-color">Key light colour</label>
+        <input id="vp-key-color" type="color" value={settings.keyLightColor} onChange={(event) => onChange({ keyLightColor: event.target.value })} />
+      </div>
+      <Range id="vp-shadow" label="Ground shadow" max={1} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
+    </div>
+  );
+}
+
+const UNITS: [LengthUnit, string][] = [
+  ['auto', 'Auto (mm, cm or m)'],
+  ['mm', 'Millimetres'],
+  ['cm', 'Centimetres'],
+  ['m', 'Metres'],
+];
+
+interface MeasureTabProps {
+  results: Result[];
+  units: Units;
+  onUnit: (unit: LengthUnit) => void;
+  scaleLine: string;
+  /** True once there is a distance to set the real size from. */
+  canCalibrate: boolean;
+  realLength: string;
+  onRealLength: (text: string) => void;
+  realLengthError: string;
+  onApply: () => void;
+  onClear: () => void;
+}
+
+export function MeasureTab(props: MeasureTabProps) {
+  const { results, units, onUnit, scaleLine, canCalibrate, realLength, onRealLength, realLengthError, onApply, onClear } = props;
+  const noScale = units.scale === null;
+  return (
+    <div className="vp-stack">
+      <div className="vp-field">
+        <label htmlFor="vp-unit">Show lengths in</label>
+        <select
+          id="vp-unit"
+          value={units.unit}
+          disabled={noScale}
+          aria-describedby={noScale ? 'vp-unit-note' : undefined}
+          onChange={(event) => onUnit(event.target.value as LengthUnit)}
+        >
+          {UNITS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        {noScale && <p id="vp-unit-note" className="vp-note">Set the real size first</p>}
+      </div>
+      {results.length === 0 ? (
+        <p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>
+      ) : (
+        <ol className="vp-results" aria-label="Measurements">
+          {results.map((result) => <li key={result.id}>{resultText(result, units)}</li>)}
+        </ol>
+      )}
+      <form
+        className="vp-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onApply();
+        }}
+      >
+        <h3>Real size</h3>
+        <p className="vp-note">{scaleLine}</p>
+        <label htmlFor="vp-real-length">Real length of the last distance</label>
+        <div className="vp-row">
+          <input
+            id="vp-real-length"
+            placeholder="e.g. 30 cm"
+            value={realLength}
+            disabled={!canCalibrate}
+            aria-invalid={realLengthError ? true : undefined}
+            aria-describedby={realLengthError ? 'vp-real-length-error' : undefined}
+            onChange={(event) => onRealLength(event.target.value)}
+          />
+          <button type="submit" className="vp-btn vp-btn--primary" disabled={!canCalibrate}>Apply</button>
+        </div>
+        {realLengthError && <p id="vp-real-length-error" className="vp-field-error">{realLengthError}</p>}
+      </form>
+      <button type="button" className="vp-btn" disabled={results.length === 0} onClick={onClear}>Clear all</button>
+    </div>
+  );
+}
+
+/** A pin as the page keeps it: the title and note as typed. */
+export interface PinItem {
+  id: string;
+  position: Vec3;
+  normal: Vec3;
+  title: string;
+  text: string;
+}
+
+export const pinTitle = (pin: PinItem) => pin.title.trim() || 'Untitled pin';
+
+interface PinsTabProps {
+  pins: PinItem[];
+  selected: string | null;
+  onGo: (id: string) => void;
+  onEdit: (id: string, change: Partial<Pick<PinItem, 'title' | 'text'>>) => void;
+  onDelete: (id: string) => void;
+  onRemoveAll: () => void;
+}
+
+export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
+  if (pins.length === 0) return <p className="vp-empty">No pins yet. Choose Pin in the toolbar and click the model.</p>;
+  return (
+    <div className="vp-stack">
+      <ol className="vp-pin-list" aria-label="Pins">
+        {pins.map((pin, index) => {
+          const number = index + 1;
+          return (
+            <li key={pin.id} aria-current={pin.id === selected ? true : undefined}>
+              <div className="vp-pin-head">
+                <button type="button" className="vp-pin-go" aria-label={`Go to pin ${number}: ${pinTitle(pin)}`} onClick={() => onGo(pin.id)}>
+                  <span className="vp-pin-number" aria-hidden="true">{number}</span>
+                  <span className="vp-pin-title">{pinTitle(pin)}</span>
+                </button>
+                <button type="button" className="vp-icon-btn" aria-label={`Delete pin ${number}`} onClick={() => onDelete(pin.id)}>
+                  <TrashIcon />
+                </button>
+              </div>
+              <label className="vp-field">
+                Title
+                <input
+                  id={`vp-pin-title-${pin.id}`}
+                  aria-label={`Title of pin ${number}`}
+                  placeholder="Untitled pin"
+                  value={pin.title}
+                  onChange={(event) => onEdit(pin.id, { title: event.target.value })}
+                />
+              </label>
+              <label className="vp-field">
+                Note
+                <textarea
+                  aria-label={`Note of pin ${number}`}
+                  rows={2}
+                  value={pin.text}
+                  onChange={(event) => onEdit(pin.id, { text: event.target.value })}
+                />
+              </label>
+            </li>
+          );
+        })}
+      </ol>
+      <button type="button" className="vp-btn" onClick={onRemoveAll}>Remove all pins</button>
+    </div>
   );
 }

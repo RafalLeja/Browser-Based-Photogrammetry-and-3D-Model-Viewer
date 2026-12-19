@@ -35,7 +35,11 @@ On the viewer page:
 - **Model chip** (top left): the model's name, its triangles, its real size ("Size not set" for a scan until it is calibrated) and the renderer in use (WebGPU or WebGL 2).
 - **Tool dock** (bottom): Move, Distance, Angle, Height and Pin, then Reset view, Auto-turn, Fullscreen, Panel and Help. Hover a button to see its name and key.
 - **Hint** (top): what to click next while a tool is on.
-- **Panel** (right, a bottom sheet on phones): the Scene, Measure and Pins tabs. The left and right arrow keys move between the tabs.
+- **Panel** (right, a bottom sheet on phones): three tabs. The left and right arrow keys move between the tabs.
+  - **Scene**: the model picker, the environment (Studio HDR, Studio, Outdoor, Room or None), Show background (Studio HDR only), environment strength, exposure, tone mapping, key light strength and colour, and ground shadow.
+  - **Measure**: every result, newest first. "Show lengths in" picks mm, cm or m once the real size is set. Under Real size, type the real length of the last distance (for example "30 cm") and press Apply to scale the scan. Clear all removes every line.
+  - **Pins**: each pin with its number, title and note. Click a pin to fly the camera to it, or delete one or all of them.
+  - Choosing a measuring tool opens the Measure tab; choosing Pin opens the Pins tab. Opening another model clears measurements and pins.
 - **States**: a loading bar while a model downloads; a card with Try again, Choose another model and Back to the gallery when a model cannot be opened; a notice for an unknown `?model=` id or a file that cannot be opened.
 
 | Key | Action |

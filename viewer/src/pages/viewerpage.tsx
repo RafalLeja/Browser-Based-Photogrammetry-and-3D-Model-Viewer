@@ -1,15 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
-import { createViewer } from '../index';
-import type { ModelInfo, RendererBackend, Units, Vec3, Viewer } from '../index';
+import { createViewer, parseLength, scaleFromKnownLength } from '../index';
+import type { EnvironmentOptions, LengthUnit, ModelInfo, Pin, RendererBackend, Units, Vec3, Viewer } from '../index';
 import { MODELS, MODELS_LIST } from '../data/models';
-import { Dock, ErrorCard, HelpDialog, LoadingBar, ModelChip, ModelPicker, Notice, Panel, type Entry, type Tab } from './viewer-parts';
-import { hintFor, shortcutFor, sizeText, type Shortcut, type Tool } from './viewer-text';
+import {
+  Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab, pinTitle,
+  type EnvironmentName, type Entry, type PinItem, type SceneSettings, type Tab,
+} from './viewer-parts';
+import { hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
 import './viewer.css';
 
 const BASE = import.meta.env.BASE_URL;
 const STUDIO_HDR = `${BASE}hdr/studio_small_09_1k.hdr`;
+
+const ENVIRONMENTS: Record<EnvironmentName, EnvironmentOptions> = {
+  'Studio HDR': { hdrUrl: STUDIO_HDR },
+  Studio: { preset: 'studio' },
+  Outdoor: { preset: 'outdoor' },
+  Room: { preset: 'room' },
+  None: { preset: 'none' },
+};
+
+/** The viewer's own starting values, so the controls show what is on screen. */
+const FIRST_SCENE: SceneSettings = {
+  environment: 'Studio HDR',
+  showBackground: false,
+  environmentStrength: 1,
+  exposure: 1,
+  toneMapping: 'neutral',
+  keyLight: 1,
+  keyLightColor: '#ffffff',
+  groundShadow: 0.5,
+};
 
 /** COLMAP keeps the first photo's camera frame, where +Y points down. */
 const COLMAP_UP: Vec3 = [0, -1, 0];
@@ -37,12 +60,22 @@ async function fetchUploads(): Promise<Entry[]> {
   }
 }
 
+/** The viewer draws a pin with a title, even before one is typed. */
+const enginePin = (pin: PinItem): Pin => ({
+  id: pin.id,
+  position: pin.position,
+  normal: pin.normal,
+  title: pinTitle(pin),
+  text: pin.text.trim() || undefined,
+});
+
 export function ViewerPage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLSelectElement>(null);
   const helpRef = useRef<HTMLDialogElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
+  const lastId = useRef(0); // For result and pin ids: never reused.
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [backend, setBackend] = useState<RendererBackend | null>(null);
@@ -60,6 +93,13 @@ export function ViewerPage() {
   const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<Tab>('scene');
   const [dragging, setDragging] = useState(false);
+  const [scene, setScene] = useState(FIRST_SCENE);
+  const [results, setResults] = useState<Result[]>([]); // Newest first.
+  const [knownMetres, setKnownMetres] = useState<number | null>(null); // The real length the scale came from.
+  const [realLength, setRealLength] = useState('');
+  const [realLengthError, setRealLengthError] = useState('');
+  const [pins, setPins] = useState<PinItem[]>([]);
+  const [selectedPin, setSelectedPin] = useState<string | null>(null);
 
   // Uses refs and state setters only, so the first render's copy (in the effects below) is enough.
   function open(entry: Entry, message = '') {
@@ -117,9 +157,17 @@ export function ViewerPage() {
       );
       created.on('loaded', (loadedInfo) => {
         setInfo(loadedInfo);
-        setUnits({ ...created.units });
+        setUnits(created.units);
         setLoading(null);
         setError(null);
+        // The viewer cleared its lines and scale. Its pins stay, but they belong to the old model.
+        setResults([]);
+        setKnownMetres(null);
+        setRealLength('');
+        setRealLengthError('');
+        setPins([]);
+        setSelectedPin(null);
+        created.setPins([]);
       });
       created.on('error', ({ code, message, httpStatus }) => {
         if (code !== 'load') return setNotice(message);
@@ -127,6 +175,36 @@ export function ViewerPage() {
         setLoading(null);
       });
       created.on('pending', ({ points }) => setClicks(points));
+      created.on('measure', ({ distance, surfaceDistance }) => {
+        const id = ++lastId.current;
+        setResults((list) => [{ id, kind: 'distance', length: distance, surface: surfaceDistance }, ...list]);
+      });
+      created.on('angle', ({ degrees }) => {
+        const id = ++lastId.current;
+        setResults((list) => [{ id, kind: 'angle', degrees }, ...list]);
+      });
+      created.on('height', ({ height, run, slope }) => {
+        const id = ++lastId.current;
+        setResults((list) => [{ id, kind: 'height', height, run, slope }, ...list]);
+      });
+      created.on('pin-place', ({ position, normal }) => {
+        const pin: PinItem = { id: `pin-${++lastId.current}`, position, normal, title: '', text: '' };
+        created.addPin(enginePin(pin));
+        created.setActivePin(pin.id);
+        // Naming comes after placing: the new pin's title field takes the typing.
+        flushSync(() => {
+          setPins((list) => [...list, pin]);
+          setSelectedPin(pin.id);
+          setTab('pins');
+        });
+        document.getElementById(`vp-pin-title-${pin.id}`)?.focus();
+      });
+      created.on('pin-click', ({ id }) => {
+        setSelectedPin(id);
+        setTab('pins');
+        created.setActivePin(id);
+        created.focusPin(id);
+      });
 
       setBackend(created.backend);
       setUploads(fromApi);
@@ -188,6 +266,9 @@ export function ViewerPage() {
     else viewer.enableMeasure(true, next);
     setTool(next);
     setClicks(0);
+    // The panel shows where the tool's results go.
+    if (next === 'pin') setTab('pins');
+    else if (next !== 'move') setTab('measure');
   }
 
   function run(action: Shortcut) {
@@ -251,6 +332,84 @@ export function ViewerPage() {
     pickerRef.current?.focus();
   }
 
+  function changeScene(change: Partial<SceneSettings>) {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    const next = { ...scene, ...change };
+    setScene(next);
+    viewer.setLighting({
+      exposure: next.exposure,
+      toneMapping: next.toneMapping,
+      keyLight: { intensity: next.keyLight, color: next.keyLightColor },
+      groundShadow: { opacity: next.groundShadow },
+    });
+    // Only a new environment loads anything; strength and background apply to the current one.
+    const environment = change.environment ? ENVIRONMENTS[change.environment] : {};
+    viewer
+      .setEnvironment({ ...environment, intensity: next.environmentStrength, showBackground: next.showBackground })
+      .catch(() => {}); // Shown through the "error" event.
+  }
+
+  function changeUnit(unit: LengthUnit) {
+    const viewer = viewerRef.current;
+    if (!viewer) return;
+    viewer.setUnits({ unit });
+    setUnits(viewer.units);
+  }
+
+  const lastDistance = results.find((result) => result.kind === 'distance');
+
+  function applyRealLength() {
+    const viewer = viewerRef.current;
+    if (!viewer || !lastDistance) return;
+    const text = realLength.trim();
+    const metres = parseLength(text);
+    if (metres === null) {
+      setRealLengthError(`Could not read “${text}” as a length. Type one such as 30 cm, 450 mm or 1.2 m.`);
+      return;
+    }
+    const scale = scaleFromKnownLength(lastDistance.length, metres);
+    if (scale === null) {
+      setRealLengthError('The last distance has no length: measure between two different points.');
+      return;
+    }
+    viewer.setUnits({ scale });
+    setUnits(viewer.units);
+    setKnownMetres(metres);
+    setRealLengthError('');
+  }
+
+  function clearMeasurements() {
+    viewerRef.current?.clearMeasurements();
+    setResults([]);
+  }
+
+  function goToPin(id: string) {
+    setSelectedPin(id);
+    viewerRef.current?.setActivePin(id);
+    viewerRef.current?.focusPin(id);
+  }
+
+  function editPin(id: string, change: Partial<Pick<PinItem, 'title' | 'text'>>) {
+    const pin = pins.find((item) => item.id === id);
+    if (!pin) return;
+    const next = { ...pin, ...change };
+    setPins(pins.map((item) => (item.id === id ? next : item)));
+    viewerRef.current?.addPin(enginePin(next)); // The same id replaces the pin in place.
+  }
+
+  function deletePin(id: string) {
+    setPins(pins.filter((item) => item.id !== id));
+    if (selectedPin === id) setSelectedPin(null);
+    viewerRef.current?.removePin(id);
+  }
+
+  function removeAllPins() {
+    setPins([]);
+    setSelectedPin(null);
+    viewerRef.current?.setPins([]);
+  }
+
   return (
     <div className="vp" ref={rootRef}>
       <div className="vp-stage" ref={stageRef} />
@@ -283,9 +442,37 @@ export function ViewerPage() {
         open={panelOpen}
         tab={tab}
         onTab={setTab}
-        scene={<ModelPicker ref={pickerRef} current={current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />}
-        measure={<p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>}
-        pins={<p className="vp-empty">No pins yet. Choose Pin in the toolbar and click the model.</p>}
+        scene={
+          <SceneTab
+            picker={<ModelPicker ref={pickerRef} current={current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />}
+            settings={scene}
+            onChange={changeScene}
+          />
+        }
+        measure={
+          <MeasureTab
+            results={results}
+            units={units}
+            onUnit={changeUnit}
+            scaleLine={scaleText(units.scale, knownMetres)}
+            canCalibrate={lastDistance !== undefined}
+            realLength={realLength}
+            onRealLength={setRealLength}
+            realLengthError={realLengthError}
+            onApply={applyRealLength}
+            onClear={clearMeasurements}
+          />
+        }
+        pins={
+          <PinsTab
+            pins={pins}
+            selected={selectedPin}
+            onGo={goToPin}
+            onEdit={editPin}
+            onDelete={deletePin}
+            onRemoveAll={removeAllPins}
+          />
+        }
       />
       <HelpDialog ref={helpRef} />
     </div>

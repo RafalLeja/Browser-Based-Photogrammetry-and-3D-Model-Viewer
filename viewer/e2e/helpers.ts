@@ -1,6 +1,6 @@
 // Shared steps for the viewer tests. The viewer page exposes its viewer as window.__viewer when it
 // runs on the dev server or with ?e2e, so tests can project known 3D points to the screen.
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { LoadOptions, ModelInfo, ScreenPoint, Vec3, Viewer } from '../src/types.ts';
 import { boxGlb, halfCylinderGlb, pointsPly, pyramidPly } from './fixtures.ts';
 
@@ -142,4 +142,31 @@ export async function meanColor(page: Page, clip: Box): Promise<[number, number,
 export async function patchAt(page: Page, point: Vec3, size = 30): Promise<Box> {
   const { x, y } = await toScreen(page, point);
   return { x: x - size / 2, y: y - size / 2, width: size, height: size };
+}
+
+/** Drops a file with these bytes on the stage, the way a file dragged from the desktop arrives. */
+export async function dropFile(page: Page, name: string, bytes: Buffer) {
+  const dataTransfer = await page.evaluateHandle(
+    async ({ name, data }) => {
+      const blob = await (await fetch(`data:application/octet-stream;base64,${data}`)).blob();
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], name));
+      return transfer;
+    },
+    { name, data: bytes.toString('base64') },
+  );
+  await page.dispatchEvent('.vp-stage', 'dragover', { dataTransfer });
+  await expect(page.getByText('Drop a .glb, .gltf or .ply file to open it')).toBeVisible();
+  await page.dispatchEvent('.vp-stage', 'drop', { dataTransfer });
+  await expect(page.getByText('Drop a .glb, .gltf or .ply file to open it')).toBeHidden();
+}
+
+/** Sets a slider or colour input the way a person does, so React sees the change. */
+export async function setValue(input: Locator, value: string): Promise<void> {
+  await input.evaluate((element, next) => {
+    // The prototype's setter skips React's own copy of the value, so the input event counts.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, next);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
 }

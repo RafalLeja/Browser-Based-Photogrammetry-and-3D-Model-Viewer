@@ -23,14 +23,15 @@ export interface MeasureView {
 
 const STYLE_ID = 'vw-default-styles';
 
-// :where() keeps specificity at zero, so any page rule wins over these defaults.
+// :where() keeps specificity at zero, so any page rule wins over these defaults. Dots centre with
+// transform, not margin: a page reset such as * { margin: 0 } would move every dot off its point.
 const DEFAULT_CSS = `
 :where(.vw-overlay){position:absolute;inset:0;pointer-events:none;overflow:hidden;font:500 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}
 :where(.vw-svg){position:absolute;inset:0;width:100%;height:100%}
 :where(.vw-measure){fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 :where(.vw-measure.vw-surface){stroke:#ffc94d}
 :where(.vw-measure.vw-pending){stroke-dasharray:4 4}
-:where(.vw-dot){position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.45)}
+:where(.vw-dot){position:absolute;width:10px;height:10px;transform:translate(-50%,-50%);border-radius:50%;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.45)}
 :where(.vw-dot.vw-pending){background:transparent;box-shadow:0 0 0 2px #fff,0 0 0 4px rgba(0,0,0,.45)}
 :where(.vw-measure-label){position:absolute;transform:translate(-50%,-140%);padding:4px 8px;border-radius:999px;background:rgba(20,20,22,.82);color:#fff;white-space:nowrap}
 :where(.vw-measure-label.vw-surface-label){transform:translate(-50%,40%);color:#ffc94d}

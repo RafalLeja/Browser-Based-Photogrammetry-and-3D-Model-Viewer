@@ -17,11 +17,12 @@ export interface PinView {
 
 const STYLE_ID = 'vw-pin-styles';
 
-// :where() keeps specificity at zero, so any page rule wins over these defaults.
+// :where() keeps specificity at zero, so any page rule wins over these defaults. Centring uses
+// transform, not margin: a page reset such as * { margin: 0 } would move every pin off its point.
 const DEFAULT_CSS = `
 :where(.vw-pins){position:absolute;inset:0;pointer-events:none;overflow:hidden}
-:where(.vw-pin){position:absolute;width:28px;height:28px;margin:-14px 0 0 -14px;padding:0;border:2px solid #fff;border-radius:50%;background:rgba(20,20,22,.85);color:#fff;font:600 12px/24px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;cursor:pointer;pointer-events:auto;transition:transform .15s ease,opacity .2s ease}
-:where(.vw-pin:hover),:where(.vw-pin[data-active]){transform:scale(1.15);background:#0071e3}
+:where(.vw-pin){position:absolute;width:28px;height:28px;transform:translate(-50%,-50%);padding:0;border:2px solid #fff;border-radius:50%;background:rgba(20,20,22,.85);color:#fff;font:600 12px/24px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;cursor:pointer;pointer-events:auto;transition:transform .15s ease,opacity .2s ease}
+:where(.vw-pin:hover),:where(.vw-pin[data-active]){transform:translate(-50%,-50%) scale(1.15);background:#0071e3}
 :where(.vw-pin[data-occluded]){opacity:.35}
 :where(.vw-pin:focus-visible){outline:3px solid #0071e3;outline-offset:2px}
 `;
