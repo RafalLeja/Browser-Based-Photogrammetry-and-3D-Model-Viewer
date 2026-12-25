@@ -17,7 +17,7 @@ import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } 
 import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLength } from './measure';
 import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
 import { Overlay, type MeasureView } from './overlay';
-import { PinLayer, flightPoint, pinViewpoint, type PinView } from './pins';
+import { PinLayer, flightPoint, viewDirections, type PinView } from './pins';
 import { ContactShadow } from './shadow';
 import { surfacePath } from './surface';
 import type {
@@ -52,11 +52,18 @@ const SURFACE_SHOWN_ABOVE = 0.01;
 /** A press and release closer than this many CSS pixels is a click, not a drag. */
 const CLICK_SLOP = 5;
 
-/** How long the camera takes to fly to a pin. */
+/** How long the camera takes to fly to a pin, and how much longer per radian it turns. */
 const FLIGHT_MS = 600;
+const FLIGHT_MS_PER_RADIAN = 300;
+
+/** Steps in which a flight is checked against the model before it starts. */
+const FLIGHT_CHECKS = 32;
 
 /** How often pins check whether the model hides them. */
 const OCCLUSION_INTERVAL_MS = 100;
+
+/** A pin's own surface and the scan noise around it hide nothing: they lie within this share of the model's radius. */
+const PIN_CLEARANCE = 0.005;
 
 /** From the model's centre towards the camera: front-right and a little above. */
 const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(1, 0.6, 1).normalize();
@@ -151,8 +158,14 @@ class ViewerImpl implements Viewer {
   /** Pins the model hides from the camera, rechecked every OCCLUSION_INTERVAL_MS. */
   private occluded = new Set<string>();
   private lastOcclusion = 0;
-  /** A camera move to a pin in progress, in world space. */
-  private flight: { from: [THREE.Vector3, THREE.Vector3]; to: [THREE.Vector3, THREE.Vector3]; start: number } | null = null;
+  /** A camera move to a pin in progress: camera and target in world space, times in ms. */
+  private flight: {
+    from: [THREE.Vector3, THREE.Vector3];
+    to: [THREE.Vector3, THREE.Vector3];
+    lift: number;
+    start: number;
+    duration: number;
+  } | null = null;
   // Reused every frame by the check that keeps the camera out of the model.
   private readonly cameraBefore = new THREE.Vector3();
   private readonly targetBefore = new THREE.Vector3();
@@ -198,7 +211,7 @@ class ViewerImpl implements Viewer {
     container.appendChild(canvas);
     this.overlay = new Overlay(container); // After the canvas, so it lies on top.
     // After the overlay, so the pins lie on top of measure lines too.
-    this.pinLayer = new PinLayer(container, (id) => this.emitter.emit('pin-click', { id }));
+    this.pinLayer = new PinLayer(container, canvas, (id) => this.emitter.emit('pin-click', { id }));
 
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
     this.camera.position.set(3, 2, 3); // Replaced by auto-framing on the first load().
@@ -229,6 +242,11 @@ class ViewerImpl implements Viewer {
       // Every move counts, even one too small for `changed`: a glide's tail adds up. A flight is
       // planned around the model, so only the user's own moves are checked.
       if (!this.flight && this.entersModel(this.cameraBefore, this.camera.position)) {
+        // Auto-turn swings back the other way instead of pushing against the model. The sign tells
+        // which way this move went round the target.
+        const view = this.cameraBefore.clone().sub(this.targetBefore);
+        const turned = view.cross(this.camera.position.clone().sub(this.controls.target)).y;
+        if (turned !== 0) this.controls.autoRotateSpeed = Math.sign(turned) * Math.abs(this.controls.autoRotateSpeed);
         this.camera.position.copy(this.cameraBefore);
         this.controls.target.copy(this.targetBefore);
         this.camera.lookAt(this.controls.target);
@@ -242,11 +260,11 @@ class ViewerImpl implements Viewer {
     });
 
     // The controls turn the camera on a drag, so only a click without dragging sets a point or
-    // places a pin.
+    // places a pin. A second finger (not primary) makes the touch a pinch, which is no click either.
     const signal = this.listeners.signal;
     let down: { x: number; y: number } | null = null;
     canvas.addEventListener('pointerdown', (event) => {
-      down = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+      down = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
     }, { signal });
     canvas.addEventListener('pointerup', (event) => {
       const click = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < CLICK_SLOP;
@@ -375,7 +393,6 @@ class ViewerImpl implements Viewer {
     this.shadow.update(this.renderer, this.scene, this.modelRoot, box);
 
     this.modelSphere = new THREE.Sphere(center, radius);
-    this.flight = null; // A flight to a pin of the old model would pull the camera off the new one.
     this.placeCamera(DEFAULT_VIEW_DIRECTION);
 
     const info: ModelInfo = {
@@ -507,23 +524,29 @@ class ViewerImpl implements Viewer {
     const pin = this.pins.get(id);
     const model = this.modelRoot.children[0];
     if (!pin || !model || !this.modelSphere) return;
+    const { center, radius } = this.modelSphere;
     const point = model.localToWorld(new THREE.Vector3(...pin.position));
     const normal = new THREE.Vector3(...pin.normal).transformDirection(model.matrixWorld);
-    const view = this.camera.position.clone().sub(this.controls.target);
-    // Close enough to read the detail, never inside the zoom limit.
-    const distance = Math.max(this.modelSphere.radius * 0.6, this.controls.minDistance * 1.2);
-    const position = new THREE.Vector3(...pinViewpoint(toVec3(point), toVec3(normal), toVec3(view), distance));
+    const from = this.camera.position.clone();
+    const position = this.pinViewpoint(point, normal, radius);
     this.userMovedCamera = true; // A resize keeps this view.
     this.setActivePin(id);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.camera.position.copy(position);
-      this.controls.target.copy(point);
+
+    // Close in, a turn can lead through the model. Then the flight swings out past it.
+    const swing = radius * 1.2 - Math.min(from.distanceTo(center), position.distanceTo(center));
+    const lift = [0, swing].find((height) => this.flightIsClear(from, position, center, height));
+    if (lift === undefined || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.jumpTo(position, point); // No clear way, for example out of a room, or no wish for one.
       return;
     }
+    this.stopMoving();
+    const turn = from.clone().sub(center).angleTo(position.clone().sub(center));
     this.flight = {
-      from: [this.camera.position.clone(), this.controls.target.clone()],
+      from: [from, this.controls.target.clone()],
       to: [position, point],
+      lift,
       start: performance.now(),
+      duration: FLIGHT_MS + FLIGHT_MS_PER_RADIAN * turn,
     };
   }
 
@@ -571,7 +594,6 @@ class ViewerImpl implements Viewer {
     const { center, radius } = this.modelSphere;
 
     const distance = fitDistance(radius, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect);
-    this.camera.position.copy(center).addScaledVector(direction, distance);
 
     // Scaling near and far with the model keeps depth precision usable for any model size.
     // near comes from the radius, not the distance: a narrow container moves the camera back,
@@ -580,13 +602,12 @@ class ViewerImpl implements Viewer {
     this.camera.far = distance * 100;
     this.camera.updateProjectionMatrix();
 
-    this.controls.target.copy(center);
     // The target may move at most one radius from the centre, so panning cannot lose the model.
     this.controls.cursor.copy(center);
     this.controls.maxTargetRadius = radius;
     this.controls.minDistance = radius * 0.2;
     this.controls.maxDistance = distance * 5;
-    this.controls.update();
+    this.jumpTo(center.clone().addScaledVector(direction, distance), center);
 
     this.keyLight.target.position.copy(center);
     this.lightDistance = distance;
@@ -594,6 +615,28 @@ class ViewerImpl implements Viewer {
 
     // load() and resetView() hand the framing back to the viewer until the user moves again.
     this.userMovedCamera = false;
+  }
+
+  /** Puts the camera at `position` at once, looking at `target`. */
+  private jumpTo(position: THREE.Vector3, target: THREE.Vector3): void {
+    this.stopMoving();
+    this.camera.position.copy(position);
+    this.controls.target.copy(target);
+    this.controls.update();
+  }
+
+  /** Ends a flight to a pin, and the glide that is left from the user's last drag. */
+  private stopMoving(): void {
+    this.flight = null;
+    const position = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    // Without damping, update() uses up all that is left of the glide in one step. It is three's own
+    // update, without the check above for the model: the camera goes back right away.
+    this.controls.enableDamping = false;
+    OrbitControls.prototype.update.call(this.controls);
+    this.controls.enableDamping = true;
+    this.camera.position.copy(position);
+    this.controls.target.copy(target);
   }
 
   private updateKeyLightPosition(): void {
@@ -812,13 +855,38 @@ class ViewerImpl implements Viewer {
     });
   }
 
+  /** Where to look at a pin from: the best direction from which nothing hides it. */
+  private pinViewpoint(pin: THREE.Vector3, normal: THREE.Vector3, radius: number): THREE.Vector3 {
+    const view = this.camera.position.clone().sub(this.controls.target);
+    const directions = viewDirections(toVec3(normal), toVec3(view)).map((direction) => new THREE.Vector3(...direction));
+    const at = (direction: THREE.Vector3, distance: number) => pin.clone().addScaledVector(direction, distance);
+    const distance = radius * 0.6; // Close enough to read the detail, three times the closest zoom.
+    // Checked both ways, as thin surfaces are often drawn from one side only: nothing hides the pin
+    // from the camera, and the way out to the camera does not lead into something solid.
+    const clear = directions.find((direction) => {
+      const eye = at(direction, distance);
+      return !this.isHidden(pin, eye) && !this.entersModel(at(direction, radius * PIN_CLEARANCE), eye);
+    });
+    return at(clear ?? directions[0], distance);
+  }
+
+  private flightIsClear(from: THREE.Vector3, to: THREE.Vector3, center: THREE.Vector3, lift: number): boolean {
+    let last = from;
+    for (let i = 1; i <= FLIGHT_CHECKS; i++) {
+      const next = new THREE.Vector3(...flightPoint(toVec3(from), toVec3(to), toVec3(center), i / FLIGHT_CHECKS, lift));
+      if (this.entersModel(last, next)) return false;
+      last = next;
+    }
+    return true;
+  }
+
   private flyStep(): void {
     if (!this.flight || !this.modelSphere) return;
-    const t = Math.min(1, (performance.now() - this.flight.start) / FLIGHT_MS);
+    const { from, to, lift, start, duration } = this.flight;
+    const t = Math.min(1, (performance.now() - start) / duration);
     const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // Ease in and out.
-    const { from, to } = this.flight;
-    this.camera.position.set(...flightPoint(toVec3(from[0]), toVec3(to[0]), toVec3(this.modelSphere.center), eased));
-    this.controls.target.lerpVectors(this.flight.from[1], this.flight.to[1], eased);
+    this.camera.position.set(...flightPoint(toVec3(from[0]), toVec3(to[0]), toVec3(this.modelSphere.center), eased, lift));
+    this.controls.target.lerpVectors(from[1], to[1], eased);
     if (t === 1) this.flight = null;
   }
 
@@ -827,21 +895,15 @@ class ViewerImpl implements Viewer {
     if (!model || this.pins.size === 0) return;
     const now = performance.now();
     const checkOcclusion = now - this.lastOcclusion >= OCCLUSION_INTERVAL_MS;
-    // Points are 1 px wide and hide nothing, so only meshes can hide a pin.
-    const meshes: THREE.Object3D[] = [];
     if (checkOcclusion) {
       this.lastOcclusion = now;
       this.occluded.clear();
-      this.ensureBvh();
-      this.modelRoot.traverse((object) => {
-        if (object instanceof THREE.Mesh) meshes.push(object);
-      });
     }
     const canvas = this.renderer.domElement;
     const views: PinView[] = [];
     for (const pin of this.pins.values()) {
       const world = model.localToWorld(new THREE.Vector3(...pin.position));
-      if (checkOcclusion && this.isHidden(world, meshes)) this.occluded.add(pin.id);
+      if (checkOcclusion && this.isHidden(world, this.camera.position)) this.occluded.add(pin.id);
       const ndc = world.clone().project(this.camera);
       views.push({
         id: pin.id,
@@ -854,17 +916,12 @@ class ViewerImpl implements Viewer {
     this.pinLayer.render(views);
   }
 
-  /** True when one of `meshes` lies between the camera and `world`, a point on the model. */
-  private isHidden(world: THREE.Vector3, meshes: THREE.Object3D[]): boolean {
-    const toPin = world.clone().sub(this.camera.position);
-    const length = toPin.length();
-    // The pin's own surface must not count, nor scan noise right around it.
-    const tolerance = (this.modelSphere?.radius ?? 1) * 0.005;
-    this.raycaster.set(this.camera.position, toPin.divideScalar(length));
-    this.raycaster.far = length - tolerance;
-    const hidden = this.raycaster.intersectObjects(meshes, false).length > 0;
-    this.raycaster.far = Infinity;
-    return hidden;
+  /** True when the model lies between `eye` and `pin`, a point on its surface. */
+  private isHidden(pin: THREE.Vector3, eye: THREE.Vector3): boolean {
+    this.ensureBvh();
+    const clearance = (this.modelSphere?.radius ?? 1) * PIN_CLEARANCE;
+    const inFront = eye.clone().sub(pin).setLength(clearance).add(pin);
+    return crossesSurface(this.modelRoot, eye, inFront, 0, this.raycaster);
   }
 
   /** Reports a failure to listeners and returns the Error the caller should reject with. */

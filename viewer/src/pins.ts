@@ -40,7 +40,7 @@ export class PinLayer {
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private active: string | null = null;
 
-  constructor(container: HTMLElement, onClick: (id: string) => void) {
+  constructor(container: HTMLElement, canvas: HTMLElement, onClick: (id: string) => void) {
     ensureStyles();
     // The layer fills the container, which needs a position for that.
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
@@ -50,6 +50,11 @@ export class PinLayer {
       const pin = (event.target as HTMLElement).closest<HTMLButtonElement>('.vw-pin');
       if (pin?.dataset.id) onClick(pin.dataset.id);
     });
+    // The pins lie over the canvas, so they pass the wheel on: zooming works over a pin too.
+    this.root.addEventListener('wheel', (event) => {
+      event.preventDefault(); // Without it a trackpad pinch would zoom the page as well.
+      canvas.dispatchEvent(new WheelEvent(event.type, event));
+    }, { passive: false });
   }
 
   /** Creates or removes buttons so they match `pins`, numbered in list order. */
@@ -99,48 +104,61 @@ export class PinLayer {
   }
 }
 
-/**
- * Where the camera goes to look at a pin, `distance` away from it: mostly in front of the
- * surface, keeping a quarter of the current view direction (pin towards camera) so the move
- * feels natural. A pin without a normal (a point cloud) keeps the current direction.
- */
-export function pinViewpoint(point: Vec3, normal: Vec3, viewDirection: Vec3, distance: number): Vec3 {
-  const unit = (v: Vec3): Vec3 => {
-    const length = Math.hypot(v[0], v[1], v[2]);
-    return length > 0 ? [v[0] / length, v[1] / length, v[2] / length] : [0, 0, 0];
-  };
-  const n = unit(normal);
-  const v = unit(viewDirection);
-  const blend = Math.hypot(n[0], n[1], n[2]) > 0 ? unit([0.75 * n[0] + 0.25 * v[0], 0.75 * n[1] + 0.25 * v[1], 0.75 * n[2] + 0.25 * v[2]]) : v;
-  return [point[0] + blend[0] * distance, point[1] + blend[1] * distance, point[2] + blend[2] * distance];
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** `v` with length 1; a zero vector stays zero. */
+function unit(v: Vec3): Vec3 {
+  const length = Math.hypot(...v) || 1;
+  return [v[0] / length, v[1] / length, v[2] / length];
 }
 
-const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const times = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+/** Directions tried around a pin: about 20 degrees apart. */
+const DIRECTIONS = 100;
 
 /**
- * The camera's position at `t` (0 to 1) of a flight from `from` to `to`. It turns around
- * `center`, the model's centre, while its distance from the centre changes evenly, so a flight
- * to the far side goes around the model instead of through it. Between opposite sides it turns
- * around the up axis: sideways at the same height, never under the floor.
+ * Unit directions, pin towards camera, to look at a pin from; the best comes first. That one is
+ * mostly in front of the surface and keeps a quarter of the current `view` direction, so the move
+ * feels natural. The others cover everything in front of the surface, nearest to the best first,
+ * for a pin with something in front of it. A pin without a normal (a point cloud) keeps the
+ * current direction.
  */
-export function flightPoint(from: Vec3, to: Vec3, center: Vec3, t: number): Vec3 {
-  const a = minus(from, center);
-  const b = minus(to, center);
-  if (length(a) < 1e-9 || length(b) < 1e-9) return [0, 1, 2].map((i) => from[i] + (to[i] - from[i]) * t) as Vec3;
-  const start = times(a, 1 / length(a));
-  const end = times(b, 1 / length(b));
-  let axis = cross(start, end);
-  if (length(axis) < 1e-9) {
-    // Same or opposite direction: turn around up (or x when looking straight down) instead.
-    const up: Vec3 = Math.abs(start[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0];
-    axis = minus(up, times(start, dot(up, start)));
+export function viewDirections(normal: Vec3, view: Vec3): Vec3[] {
+  const n = unit(normal);
+  const v = unit(view);
+  const hasNormal = dot(n, n) > 0;
+  const best = hasNormal ? unit([0.75 * n[0] + 0.25 * v[0], 0.75 * n[1] + 0.25 * v[1], 0.75 * n[2] + 0.25 * v[2]]) : v;
+  const others: Vec3[] = [];
+  for (let i = 0; i < DIRECTIONS; i++) {
+    // Points on a spiral from pole to pole, a golden angle apart, cover a sphere evenly.
+    const y = 1 - (2 * i + 1) / DIRECTIONS;
+    const angle = i * Math.PI * (3 - Math.sqrt(5));
+    const ring = Math.sqrt(1 - y * y);
+    const direction: Vec3 = [ring * Math.cos(angle), y, ring * Math.sin(angle)];
+    // Flatter than about 12 degrees, the surface around the pin is seen edge on.
+    if (!hasNormal || dot(direction, n) > 0.2) others.push(direction);
   }
-  const side = cross(times(axis, 1 / length(axis)), start);
-  const turn = Math.acos(Math.min(1, Math.max(-1, dot(start, end)))) * t;
-  const radius = length(a) + (length(b) - length(a)) * t;
-  return [0, 1, 2].map((i) => center[i] + (start[i] * Math.cos(turn) + side[i] * Math.sin(turn)) * radius) as Vec3;
+  return [best, ...others.sort((a, b) => dot(b, best) - dot(a, best))];
+}
+
+/** Distance from the origin, angle round the up axis, and angle above level. */
+function polar(v: Vec3): { radius: number; turn: number; rise: number } {
+  return { radius: Math.hypot(...v), turn: Math.atan2(v[0], v[2]), rise: Math.atan2(v[1], Math.hypot(v[0], v[2])) };
+}
+
+/**
+ * The camera's position at `t` (0 to 1) of a flight from `from` to `to`. It turns round the up
+ * axis through `center`, the model's centre, by the short way, while its angle above level and its
+ * distance from the centre change evenly. So a flight to the far side passes beside the model:
+ * not through it, not under the floor, and not over the top, where the picture would flip.
+ * `lift` is how much further out than that the middle of the flight lies.
+ */
+export function flightPoint(from: Vec3, to: Vec3, center: Vec3, t: number, lift = 0): Vec3 {
+  const a = polar(minus(from, center));
+  const b = polar(minus(to, center));
+  const turn = a.turn + (((b.turn - a.turn + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) * t;
+  const rise = a.rise + (b.rise - a.rise) * t;
+  const radius = a.radius + (b.radius - a.radius) * t + lift * Math.sin(Math.PI * t);
+  const level = radius * Math.cos(rise);
+  return [center[0] + level * Math.sin(turn), center[1] + radius * Math.sin(rise), center[2] + level * Math.cos(turn)];
 }

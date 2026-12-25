@@ -177,7 +177,10 @@ export interface Viewer {
   load(url: string, options?: LoadOptions): Promise<ModelInfo>;
   /** Move the camera back to the default view of the current model. */
   resetView(): void;
-  /** Slowly turn the camera around the model. It pauses while the user drags. */
+  /**
+   * Slowly turn the camera around the point it looks at. It pauses while the user drags, and
+   * swings back the other way where the model is in the way.
+   */
   setAutoRotate(on: boolean): void;
   /** Partial update: only the given fields change. */
   setLighting(update: LightingUpdate): void;
@@ -209,7 +212,10 @@ export interface Viewer {
   removePin(id: string): void;
   /** Highlight one pin, or none. */
   setActivePin(id: string | null): void;
-  /** Fly the camera to a pin, facing its surface, and highlight it. */
+  /**
+   * Fly the camera to a pin, facing its surface, and highlight it. The camera stays outside the
+   * model on the way, and looks from the side where nothing hides the pin.
+   */
   focusPin(id: string): void;
 
   /**
