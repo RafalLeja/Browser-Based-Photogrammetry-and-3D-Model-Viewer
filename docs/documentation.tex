@@ -1,0 +1,74 @@
+\documentclass[a4paper,12pt]{article}
+
+\usepackage{graphicx}
+\usepackage{embedfile}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{biblatex}
+\usepackage{float}
+
+\geometry{margin=1in}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+
+\lstset{style=mystyle}
+
+\title{Browser-Based Photogrammetry and 3D Model Viewer}
+\author{Rafał Leja, Hanna Makowska, \\
+Alimuzzaman Farhan Bhuiyan, Wojciech Pokrzywiec}
+\date{\today}
+
+\begin{document}
+
+
+\maketitle
+
+\pagebreak
+\tableofcontents
+\pagebreak
+
+The topic of the project
+
+Justification (why you are doing this and to what extent it is innovative)
+
+Project scope
+
+Goals/aims
+
+Features to be implemented (primary [must-have] and secondary [nice-to-have])
+
+Techniques and technologies used to implement the project
+
+Short state of the art (what competitive solutions are on the market and what has been done so far in that project area)
+
+Thorough implementation description along with deployment information (installation/deployment steps + hardware/software requirements)
+
+Conclusions (lessons learned: what went well and what didn't, and whether all features were implemented)
+
+\input{./chapters/pipeline.tex}
+
+\end{document}
