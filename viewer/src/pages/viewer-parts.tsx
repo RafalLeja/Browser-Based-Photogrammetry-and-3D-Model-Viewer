@@ -272,7 +272,7 @@ const HELP: [string, string, string][] = [
   ['Angle', 'Click one end, the corner, then the other end', 'A'],
   ['Height', 'Click a low and a high point', 'H'],
   ['Pin', 'Click the model where the pin goes', 'P'],
-  ['Cancel a measurement, then stop the tool', '', 'Esc'],
+  ['Cancel a measurement, stop the tool, or end the tour', '', 'Esc'],
   ['Reset view', '', 'R'],
   ['Auto-turn', '', 'T'],
   ['Full screen', '', 'F'],
@@ -467,13 +467,14 @@ export const pinTitle = (pin: PinItem) => pin.title.trim() || 'Untitled pin';
 interface PinsTabProps {
   pins: PinItem[];
   selected: string | null;
+  onTour: () => void;
   onGo: (id: string) => void;
   onEdit: (id: string, change: Partial<Pick<PinItem, 'title' | 'text'>>) => void;
   onDelete: (id: string) => void;
   onRemoveAll: () => void;
 }
 
-export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
+export function PinsTab({ pins, selected, onTour, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
   const listRef = useRef<HTMLOListElement>(null);
   // A pin clicked on the model can be far down the list.
   useEffect(() => {
@@ -482,6 +483,7 @@ export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }:
   if (pins.length === 0) return <p className="vp-empty">No pins yet. Choose Pin in the toolbar and click the model.</p>;
   return (
     <div className="vp-stack">
+      <button type="button" id="vp-start-tour" className="vp-btn vp-btn--primary" onClick={onTour}>Start tour</button>
       <ol className="vp-pin-list" aria-label="Pins" ref={listRef}>
         {pins.map((pin, index) => {
           const number = index + 1;
@@ -521,5 +523,44 @@ export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }:
       </ol>
       <button type="button" className="vp-btn" onClick={onRemoveAll}>Remove all pins</button>
     </div>
+  );
+}
+
+interface TourCardProps {
+  pins: PinItem[];
+  /** The place in `pins` where the tour stands. */
+  stop: number;
+  onGo: (id: string) => void;
+  onEnd: () => void;
+}
+
+/** The guided tour's text and buttons. The focus starts on Next, so Enter alone goes through the tour. */
+export function TourCard({ pins, stop, onGo, onEnd }: TourCardProps) {
+  const pin = pins[stop];
+  const isLast = stop === pins.length - 1;
+  return (
+    <section className="vp-tour vp-glass" aria-label="Guided tour">
+      <div id="vp-tour-text" className="vp-tour-text" aria-live="polite">
+        <p className="vp-note">Pin {stop + 1} of {pins.length}</p>
+        <h2>{pinTitle(pin)}</h2>
+        {pin.text.trim() && <p>{pin.text}</p>}
+      </div>
+      <div className="vp-row">
+        {/* Not `disabled`, which would drop the keyboard's focus on arriving at the first pin. */}
+        <button type="button" className="vp-btn" aria-disabled={stop === 0} onClick={() => stop > 0 && onGo(pins[stop - 1].id)}>Previous</button>
+        <button
+          type="button"
+          className="vp-btn vp-btn--primary"
+          aria-describedby="vp-tour-text"
+          autoFocus
+          onClick={() => (isLast ? onEnd() : onGo(pins[stop + 1].id))}
+        >
+          {isLast ? 'Finish' : 'Next'}
+        </button>
+        <button type="button" className="vp-icon-btn" aria-label="End tour" onClick={onEnd}>
+          <CloseIcon />
+        </button>
+      </div>
+    </section>
   );
 }
