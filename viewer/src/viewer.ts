@@ -21,6 +21,7 @@ import { PinLayer, flightPoint, viewDirections, type PinView } from './pins';
 import { ContactShadow } from './shadow';
 import { surfacePath } from './surface';
 import type {
+  CameraView,
   EnvironmentOptions,
   EnvironmentPreset,
   LightingUpdate,
@@ -408,6 +409,27 @@ class ViewerImpl implements Viewer {
 
   resetView(): void {
     this.placeCamera(DEFAULT_VIEW_DIRECTION);
+  }
+
+  getView(): CameraView | null {
+    const model = this.modelRoot.children[0];
+    if (!model) return null;
+    const local = (point: THREE.Vector3) => toVec3(model.worldToLocal(point.clone()));
+    return { position: local(this.camera.position), target: local(this.controls.target), aspect: this.camera.aspect };
+  }
+
+  setView(view: CameraView): void {
+    const model = this.modelRoot.children[0];
+    if (!model) return;
+    const position = model.localToWorld(new THREE.Vector3(...view.position));
+    const target = model.localToWorld(new THREE.Vector3(...view.target));
+    // What fills a wide canvas is cut off at the sides of a tall one, so the distance changes as
+    // much as the framing distance does between the two shapes, unless the model is in the way.
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const step = fitDistance(1, fov, this.camera.aspect) / fitDistance(1, fov, view.aspect);
+    const fitted = position.clone().sub(target).multiplyScalar(step).add(target);
+    this.jumpTo(this.entersModel(position, fitted) ? position : fitted, target);
+    this.userMovedCamera = true; // A resize keeps this view.
   }
 
   setAutoRotate(on: boolean): void {
