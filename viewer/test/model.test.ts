@@ -158,6 +158,12 @@ test('measureModel returns the bounding box and the triangle count', () => {
   assert.equal(triangles, 12);
 });
 
+test('measureModel counts the points of a point cloud, which has no triangles', () => {
+  const { triangles, points } = measureModel(new THREE.Group().add(pole([0, 1, 0])));
+  assert.equal(points, 5);
+  assert.equal(triangles, 0);
+});
+
 test('measureModel accepts an empty model', () => {
   const { box, triangles } = measureModel(new THREE.Group());
   assert.ok(box.isEmpty());

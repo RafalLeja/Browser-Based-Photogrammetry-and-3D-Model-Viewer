@@ -2,7 +2,7 @@
 // No React and no three here, so the unit tests can check every string.
 // The .ts extension lets Node's test runner load this file without a bundler.
 import { formatAngle, formatLength, formatModelLength } from '../measure.ts';
-import type { MeasureTool, Units, Vec3 } from '../types';
+import type { MeasureTool, ModelInfo, Units, Vec3 } from '../types';
 
 export type Tool = 'move' | MeasureTool | 'pin';
 
@@ -43,6 +43,11 @@ export function resultText(result: Result, { scale, unit }: Units): string {
   }
 }
 
+/** What the model is made of: a point cloud has points and no triangles. */
+export function countText({ triangles, points }: Pick<ModelInfo, 'triangles' | 'points'>): string {
+  return triangles === 0 && points > 0 ? `${points.toLocaleString('en-GB')} points` : `${triangles.toLocaleString('en-GB')} triangles`;
+}
+
 /** Width × height × depth. */
 export function sizeText(size: Vec3, { scale, unit }: Units): string {
   return size.map((value) => formatModelLength(value, scale, unit)).join(' × ');
@@ -80,7 +85,9 @@ interface KeyPress {
 export function shortcutFor({ key, ctrlKey, metaKey, altKey, target }: KeyPress): Shortcut | null {
   if (key === 'Escape') return 'escape';
   if (ctrlKey || metaKey || altKey) return null;
-  const element = target as { tagName?: string; isContentEditable?: boolean } | null;
-  if (element?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(element?.tagName ?? '')) return null;
+  const element = target as { tagName?: string; type?: string; isContentEditable?: boolean } | null;
+  // Sliders, checkboxes and colour fields keep the focus after a click but take no letters.
+  const takesLetters = /^(INPUT|SELECT|TEXTAREA)$/.test(element?.tagName ?? '') && !/^(range|checkbox|color)$/.test(element?.type ?? '');
+  if (element?.isContentEditable || takesLetters) return null;
   return KEYS[key.toLowerCase()] ?? null;
 }

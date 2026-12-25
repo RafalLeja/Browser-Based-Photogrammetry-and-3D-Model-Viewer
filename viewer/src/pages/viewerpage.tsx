@@ -8,7 +8,7 @@ import {
   Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab, pinTitle,
   type EnvironmentName, type Entry, type PinItem, type SceneSettings, type Tab,
 } from './viewer-parts';
-import { hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
+import { countText, hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
 import './viewer.css';
 
 const BASE = import.meta.env.BASE_URL;
@@ -46,10 +46,10 @@ interface ApiModel {
   modelUrl: string;
 }
 
-/** The curators' uploads; none when the backend is not running. */
+/** The curators' uploads; none when the backend is not running or does not answer. */
 async function fetchUploads(): Promise<Entry[]> {
   try {
-    const response = await fetch('http://localhost:8000/api/models');
+    const response = await fetch('http://localhost:8000/api/models', { signal: AbortSignal.timeout(5000) });
     if (!response.ok) return [];
     const models: ApiModel[] = await response.json();
     // Pipeline scans have no real size until calibrated with a known length.
@@ -58,6 +58,17 @@ async function fetchUploads(): Promise<Entry[]> {
     console.warn('Could not fetch models from the backend, showing the samples only:', error);
     return [];
   }
+}
+
+/** Gives the viewer the light set in the Scene tab. `environment` only when it changed: it can take a download. */
+function applyScene(viewer: Viewer, scene: SceneSettings, environment: EnvironmentOptions = {}): Promise<void> {
+  viewer.setLighting({
+    exposure: scene.exposure,
+    toneMapping: scene.toneMapping,
+    keyLight: { intensity: scene.keyLight, color: scene.keyLightColor },
+    groundShadow: { opacity: scene.groundShadow },
+  });
+  return viewer.setEnvironment({ ...environment, intensity: scene.environmentStrength, showBackground: scene.showBackground });
 }
 
 /** The viewer draws a pin with a title, even before one is typed. */
@@ -80,10 +91,11 @@ export function ViewerPage() {
 
   const [backend, setBackend] = useState<RendererBackend | null>(null);
   const [uploads, setUploads] = useState<Entry[]>([]);
-  const [current, setCurrent] = useState<Entry | null>(null);
+  const [current, setCurrent] = useState<Entry | null>(null); // On screen.
+  const [opening, setOpening] = useState<Entry | null>(null); // Being loaded, or failed to load.
   const [info, setInfo] = useState<ModelInfo | null>(null);
   const [units, setUnits] = useState<Units>({ scale: 1, unit: 'auto' });
-  const [loading, setLoading] = useState<{ percent: number | null } | null>(null);
+  const [loading, setLoading] = useState<{ percent: number | null } | null>({ percent: null }); // From the start.
   const [error, setError] = useState<{ message: string; httpStatus?: number } | null>(null);
   const [notice, setNotice] = useState('');
   const [tool, setTool] = useState<Tool>('move');
@@ -105,13 +117,17 @@ export function ViewerPage() {
   function open(entry: Entry, message = '') {
     const viewer = viewerRef.current;
     if (!viewer) return;
-    setCurrent(entry);
+    setOpening(entry);
     setError(null);
     setNotice(message);
     setLoading({ percent: null });
     const url = entry.file ? URL.createObjectURL(entry.file) : entry.url;
     viewer
       .load(url, entry.options)
+      .then(() => {
+        setCurrent(entry);
+        setOpening(null);
+      })
       // Failures arrive through the "error" event; a load replaced by a newer one shows nothing.
       .catch(() => {})
       // A .glb carries its textures inside, so nothing needs the object URL once the load settled.
@@ -139,19 +155,15 @@ export function ViewerPage() {
     const requested = searchParams.get('model');
 
     async function start() {
-      const fromApi = await fetchUploads();
-      const created = await createViewer(stage, {
-        forceWebGL: searchParams.has('webgl'),
-        environment: { hdrUrl: STUDIO_HDR, showBackground: false },
-      });
+      const fromApi = fetchUploads(); // The backend answers while the viewer starts.
+      void fromApi.then(setUploads);
+      const created = await createViewer(stage, { forceWebGL: searchParams.has('webgl'), environment: { preset: 'none' } });
       if (disposed) {
         created.dispose(); // The page was left while the viewer was starting.
         return;
       }
-      viewer = viewerRef.current = created;
-      // The end-to-end tests drive the viewer through this handle: dev server or ?e2e only.
-      if (import.meta.env.DEV || searchParams.has('e2e')) (window as { __viewer?: Viewer }).__viewer = created;
-
+      viewer = created;
+      setBackend(created.backend);
       created.on('progress', ({ loaded, total }) =>
         setLoading((state) => state && { percent: total ? Math.round((loaded / total) * 100) : null }),
       );
@@ -206,17 +218,26 @@ export function ViewerPage() {
         created.focusPin(id);
       });
 
-      setBackend(created.backend);
-      setUploads(fromApi);
-      const first = fromApi[0] ?? MODELS_LIST[0];
-      const byId: Record<string, Entry> = { ...MODELS, ...Object.fromEntries(fromApi.map((model) => [model.id, model])) };
-      const entry = requested === null ? undefined : byId[requested];
-      open(entry ?? first, requested !== null && !entry ? `No model called “${requested}”. Showing ${first.title}.` : '');
+      // Light first, so the model never shows up dark. Without the file it still opens.
+      let problem = '';
+      await applyScene(created, scene, ENVIRONMENTS[scene.environment]).catch((cause: Error) => {
+        problem = cause.message;
+      });
+      const isRequested = (model: Entry) => model.id === requested;
+      // The samples do not wait for the backend.
+      const found = Object.values(MODELS).find(isRequested) ?? (await fromApi).find(isRequested);
+      const entry = found ?? (await fromApi)[0] ?? MODELS_LIST[0];
+      if (disposed) return;
+      viewerRef.current = created;
+      // The end-to-end tests drive the viewer through this handle: dev server or ?e2e only.
+      if (import.meta.env.DEV || searchParams.has('e2e')) (window as { __viewer?: Viewer }).__viewer = created;
+      open(entry, requested !== null && !found ? `No model called “${requested}”. Showing ${entry.title}.` : problem);
     }
 
-    start().catch((cause: unknown) =>
-      setNotice(`The 3D view could not start: ${cause instanceof Error ? cause.message : String(cause)}`),
-    );
+    start().catch((cause: unknown) => {
+      setLoading(null);
+      setNotice(`The 3D view could not start: ${cause instanceof Error ? cause.message : String(cause)}`);
+    });
     return () => {
       disposed = true;
       viewer?.dispose();
@@ -326,6 +347,7 @@ export function ViewerPage() {
 
   function chooseAnother() {
     flushSync(() => {
+      setError(null); // On a phone the card would cover the picker.
       setPanelOpen(true);
       setTab('scene');
     });
@@ -337,17 +359,7 @@ export function ViewerPage() {
     if (!viewer) return;
     const next = { ...scene, ...change };
     setScene(next);
-    viewer.setLighting({
-      exposure: next.exposure,
-      toneMapping: next.toneMapping,
-      keyLight: { intensity: next.keyLight, color: next.keyLightColor },
-      groundShadow: { opacity: next.groundShadow },
-    });
-    // Only a new environment loads anything; strength and background apply to the current one.
-    const environment = change.environment ? ENVIRONMENTS[change.environment] : {};
-    viewer
-      .setEnvironment({ ...environment, intensity: next.environmentStrength, showBackground: next.showBackground })
-      .catch(() => {}); // Shown through the "error" event.
+    applyScene(viewer, next, change.environment && ENVIRONMENTS[change.environment]).catch(() => {}); // Shown through the "error" event.
   }
 
   function changeUnit(unit: LengthUnit) {
@@ -410,13 +422,15 @@ export function ViewerPage() {
     viewerRef.current?.setPins([]);
   }
 
+  const shown = current ?? opening;
+
   return (
     <div className="vp" ref={rootRef}>
       <div className="vp-stage" ref={stageRef} />
       <ModelChip
-        title={current?.title ?? 'Loading…'}
-        triangles={info?.triangles ?? null}
-        size={info && units.scale !== null ? sizeText(info.size, units) : 'Size not set'}
+        title={shown?.title ?? (loading ? 'Loading…' : 'No model')}
+        count={info && countText(info)}
+        size={info && (units.scale !== null ? sizeText(info.size, units) : 'Size not set')}
         backend={backend}
       />
       <p className="vp-hint vp-glass" data-testid="hint" aria-live="polite">{hintFor(tool, clicks)}</p>
@@ -426,7 +440,7 @@ export function ViewerPage() {
         <ErrorCard
           message={error.message}
           httpStatus={error.httpStatus}
-          onRetry={() => current && open(current)}
+          onRetry={() => opening && open(opening)}
           onChoose={chooseAnother}
         />
       )}
@@ -444,7 +458,7 @@ export function ViewerPage() {
         onTab={setTab}
         scene={
           <SceneTab
-            picker={<ModelPicker ref={pickerRef} current={current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />}
+            picker={<ModelPicker ref={pickerRef} current={opening ?? current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />}
             settings={scene}
             onChange={changeScene}
           />

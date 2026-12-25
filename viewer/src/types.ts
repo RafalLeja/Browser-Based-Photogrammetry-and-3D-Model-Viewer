@@ -38,6 +38,8 @@ export interface ViewerOptions {
 export interface ModelInfo {
   url: string;
   triangles: number;
+  /** Points of a point cloud; 0 for a model with a surface. */
+  points: number;
   /** Bounding-box size in model units; times `units.scale` it is metres. */
   size: Vec3;
   /** Bounding-box centre in model units. */

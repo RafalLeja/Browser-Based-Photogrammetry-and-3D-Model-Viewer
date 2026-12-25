@@ -136,6 +136,13 @@ test('tone mapping changes the image', async ({ page }) => {
   expect(difference(none, neutral)).toBeGreaterThan(2);
 });
 
+test('shortcuts work right after moving a slider', async ({ page }) => {
+  await openBox(page);
+  await page.getByLabel('Exposure').click();
+  await page.keyboard.press('d');
+  await expect(page.getByRole('button', { name: 'Distance', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('the model picker never merges two models with the same title', async ({ page }) => {
   await serveFixtures(page);
   await openViewer(page, '', [

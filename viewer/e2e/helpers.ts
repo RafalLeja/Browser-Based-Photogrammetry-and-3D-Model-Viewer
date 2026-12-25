@@ -163,6 +163,25 @@ export async function dropFile(page: Page, name: string, bytes: Buffer) {
   await expect(page.getByText('Drop a .glb, .gltf or .ply file to open it')).toBeHidden();
 }
 
+/** Passes once nothing lies over the element, checked at 45 places inside it. */
+export async function expectUncovered(element: Locator): Promise<void> {
+  await expect(async () => {
+    const covers = await element.evaluate((node) => {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      const found = new Set<string>();
+      for (let i = 1; i < 10; i++) {
+        for (let j = 1; j < 6; j++) {
+          const hit = document.elementFromPoint(left + (width * i) / 10, top + (height * j) / 6);
+          if (!hit) found.add('nothing: it is off screen');
+          else if (!node.contains(hit)) found.add(`<${hit.tagName.toLowerCase()} class="${hit.getAttribute('class') ?? ''}">`);
+        }
+      }
+      return [...found];
+    });
+    expect(covers, 'elements over it').toEqual([]);
+  }).toPass({ timeout: 3000 });
+}
+
 /** Sets a slider or colour input the way a person does, so React sees the change. */
 export async function setValue(input: Locator, value: string): Promise<void> {
   await input.evaluate((element, next) => {

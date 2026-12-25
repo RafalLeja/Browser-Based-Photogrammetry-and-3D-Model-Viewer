@@ -1,5 +1,5 @@
 // The pieces of the viewer page that only show state and report clicks. The page owns the state.
-import type { KeyboardEvent, ReactNode, Ref } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router-dom';
 import type { LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
 import {
@@ -20,13 +20,14 @@ export interface Entry {
 
 export type Tab = 'scene' | 'measure' | 'pins';
 
-export function ModelChip(props: { title: string; triangles: number | null; size: string; backend: RendererBackend | null }) {
-  const { title, triangles, size, backend } = props;
+/** `count` and `size` are null until a model is on screen. */
+export function ModelChip(props: { title: string; count: string | null; size: string | null; backend: RendererBackend | null }) {
+  const { title, count, size, backend } = props;
   return (
     <div className="vp-chip vp-glass" data-testid="model-chip">
       <strong className="vp-chip-title">{title}</strong>
-      {triangles !== null && <span className="vp-chip-triangles">{triangles.toLocaleString('en-GB')} triangles</span>}
-      {triangles !== null && <span className="vp-chip-size">{size}</span>}
+      {count && <span className="vp-chip-count">{count}</span>}
+      {size && <span className="vp-chip-size">{size}</span>}
       {backend && <span className="vp-badge">{backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}</span>}
     </div>
   );
@@ -185,7 +186,7 @@ export function ModelPicker({ ref, current, uploads, samples, onPick }: ModelPic
       <label htmlFor="vp-model">Model</label>
       <select id="vp-model" ref={ref} value={value} onChange={(event) => onPick(event.target.value)}>
         {/* A dropped file or a test model is not in the lists; it shows as the current choice. */}
-        {!listed && <option value={value} disabled>{current ? 'Other file' : 'Loading…'}</option>}
+        {!listed && <option value={value} disabled>{current ? 'Other file' : 'Choose a model'}</option>}
         {uploads.length > 0 && <optgroup label="Your uploads">{options(uploads)}</optgroup>}
         <optgroup label="Samples">{options(samples)}</optgroup>
       </select>
@@ -471,10 +472,15 @@ interface PinsTabProps {
 }
 
 export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
+  const listRef = useRef<HTMLOListElement>(null);
+  // A pin clicked on the model can be far down the list.
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
   if (pins.length === 0) return <p className="vp-empty">No pins yet. Choose Pin in the toolbar and click the model.</p>;
   return (
     <div className="vp-stack">
-      <ol className="vp-pin-list" aria-label="Pins">
+      <ol className="vp-pin-list" aria-label="Pins" ref={listRef}>
         {pins.map((pin, index) => {
           const number = index + 1;
           return (

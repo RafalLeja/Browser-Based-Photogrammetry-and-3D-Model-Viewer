@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { hintFor, resultText, scaleText, shortcutFor, sizeText } from '../src/pages/viewer-text.ts';
+import { countText, hintFor, resultText, scaleText, shortcutFor, sizeText } from '../src/pages/viewer-text.ts';
 
 const METRES = { scale: 1, unit: 'auto' } as const;
 
@@ -34,6 +34,12 @@ test('a result reads as one line, with the surface length only where it is longe
 
 test('the size reads width × height × depth', () => {
   assert.equal(sizeText([1, 0.5, 0.25], METRES), '1.00 m × 50.0 cm × 25.0 cm');
+});
+
+test('a model counts its triangles, a point cloud its points', () => {
+  assert.equal(countText({ triangles: 15452, points: 0 }), '15,452 triangles');
+  assert.equal(countText({ triangles: 0, points: 1000 }), '1,000 points');
+  assert.equal(countText({ triangles: 0, points: 0 }), '0 triangles');
 });
 
 test('the scale line says where the real size comes from', () => {
@@ -71,4 +77,10 @@ test('keys with Ctrl, Cmd or Alt, and typing in a field, are left alone; Esc sti
   assert.equal(key('d', { target: field('DIV', true) }), null);
   assert.equal(key('Escape', { target: field('INPUT') }), 'escape');
   assert.equal(key('d', { target: field('BUTTON') }), 'distance');
+});
+
+test('sliders, checkboxes and colour fields take no letters, so shortcuts work on them', () => {
+  const input = (type: string) => ({ tagName: 'INPUT', type }) as unknown as EventTarget;
+  for (const type of ['range', 'checkbox', 'color']) assert.equal(key('d', { target: input(type) }), 'distance', type);
+  assert.equal(key('d', { target: input('text') }), null);
 });
