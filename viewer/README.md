@@ -1,6 +1,6 @@
 # Viewer
 
-A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It has measuring tools (distance, angle, height) and annotation pins. The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
+A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It has measuring tools (distance, angle, height), annotation pins with a guided tour through them, and links that open a model in a given view and light. The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
 
 ## Requirements
 
@@ -32,14 +32,15 @@ On the viewer page:
 
 ![The viewer page: model chip, step hint, panel and tool dock](../docs/images/viewer/w07/viewer-page.png)
 
-- **Model chip** (top left): the model's name, its triangles, its real size ("Size not set" for a scan until it is calibrated) and the renderer in use (WebGPU or WebGL 2).
+- **Model chip** (top left): the model's name, its triangles (points for a point cloud), its real size ("Size not set" for a scan until it is calibrated) and the renderer in use (WebGPU or WebGL 2).
 - **Tool dock** (bottom): Move, Distance, Angle, Height and Pin, then Reset view, Auto-turn, Fullscreen, Panel and Help. Hover a button to see its name and key.
 - **Hint** (top): what to click next while a tool is on.
 - **Panel** (right, a bottom sheet on phones): three tabs. The left and right arrow keys move between the tabs.
-  - **Scene**: the model picker, the environment (Studio HDR, Studio, Outdoor, Room or None), Show background (Studio HDR only), environment strength, exposure, tone mapping, key light strength and colour, and ground shadow.
+  - **Scene**: the model picker, Copy link to this view, the environment (Studio HDR, Studio, Outdoor, Room or None), Show background (Studio HDR only), environment strength, exposure, tone mapping, key light strength and colour, and ground shadow.
   - **Measure**: every result, newest first. "Show lengths in" picks mm, cm or m once the real size is set. Under Real size, type the real length of the last distance (for example "30 cm") and press Apply to scale the scan. Clear all removes every line.
-  - **Pins**: each pin with its number, title and note. Click a pin to fly the camera to it, or delete one or all of them.
+  - **Pins**: each pin with its number, title and note. Click a pin to fly the camera to it, or delete one or all of them. Start tour leads through them.
   - Choosing a measuring tool opens the Measure tab; choosing Pin opens the Pins tab. Opening another model clears measurements and pins.
+- **Guided tour**: a card with the title and note of one pin at a time. Previous and Next fly the camera to the pin before or after it; the focus is on Next, so Enter alone goes through the tour. A click on any pin makes it the current stop. The tour starts with the Move tool and Auto-turn off, and closes the bottom sheet on phones. It ends with Finish, the close button, Esc, another tool, or another model.
 - **States**: a loading bar while a model downloads; a card with Try again, Choose another model and Back to the gallery when a model cannot be opened; a notice for an unknown `?model=` id or a file that cannot be opened.
 
 | Key | Action |
@@ -47,7 +48,7 @@ On the viewer page:
 | V | Move: look around without measuring |
 | D, A, H | Distance, Angle, Height |
 | P | Place pins |
-| Esc | Cancel a started measurement; press it again to go back to Move |
+| Esc | End the tour, or cancel a started measurement; press it again to go back to Move |
 | R | Reset view |
 | T | Auto-turn |
 | F | Full screen |
@@ -55,6 +56,24 @@ On the viewer page:
 | ? | Help, with all the mouse, touch and keyboard controls |
 
 The keys do nothing while you type in a field, or while Ctrl, Alt or Cmd is held.
+
+![A stop of the guided tour: the card on the left, the pin in the middle, the list on the right](../docs/images/viewer/w08/guided-tour.jpg)
+
+## Link to a view
+
+Copy link to this view (Scene tab) puts a link on the clipboard that opens the same model with the same camera and light. Everything is in the address; the backend is not involved:
+
+```text
+/viewer?model=eagle&camera=1_0.5_2_0_0.2_0_1.78&environment=Outdoor&exposure=1.5
+```
+
+- `camera` holds seven numbers: the camera's position, the point it looks at (both in the file's own coordinates), and the width ÷ height of the canvas.
+- The light settings have the names of `SceneSettings` in `src/pages/viewer-link.ts`: `environment`, `showBackground`, `environmentStrength`, `exposure`, `toneMapping`, `keyLight`, `keyLightColor`, `groundShadow`. Only those that differ from the start are in the link.
+- A value that is missing, unreadable or out of range falls back to the start, so a damaged link still opens the model.
+- Pins are not in the link: they live only in the open page until the backend stores them. A dropped file has no link, because it is only on that computer.
+- Browsers offer no clipboard on plain `http` (except `localhost`). The page then puts the link in the address bar and says so.
+
+To make or read links elsewhere, for example in the gallery, use `linkParams()`, `viewFrom()` and `sceneFrom()` from `src/pages/viewer-link.ts`. They need no React and no Three.js.
 
 ## API reference
 
@@ -68,7 +87,8 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.backend` | implemented | W01 |
 | `viewer.load(url, options?)` | implemented; `options` added in W02, `.ply` files in W03 | W01–W03 |
 | `viewer.resetView()` | implemented: back to the default view of the current model | W02 |
-| `viewer.setAutoRotate(on)` | implemented: one turn in 30 seconds, pauses while the user drags | W02 |
+| `viewer.getView()` / `viewer.setView(view)` | implemented: the camera as `{ position, target, aspect }` in the file's own coordinates (`null` before the first model), and back to such a view at once | W08 |
+| `viewer.setAutoRotate(on)` | implemented: one turn in 30 seconds, pauses while the user drags, swings back where the model is in the way | W02 |
 | `viewer.setLighting(update)` | implemented | W01 |
 | `viewer.setEnvironment(options)` | implemented: an HDR file, or the presets `room`, `studio`, `outdoor` (generated, nothing to download) and `none` | W01, W07 |
 | `viewer.enableMeasure(on, tool?)` | implemented: `'distance'` (2 clicks: straight line, plus the path over the surface where longer), `'angle'` (3 clicks, corner 2nd), `'height'` (2 clicks: vertical, level, slope) | W06 |
@@ -76,7 +96,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.setUnits(units)` / `viewer.units` | implemented: `scale` is metres per model unit (`null` until a scan is calibrated), `unit` is `'auto'`, `'mm'`, `'cm'` or `'m'` | W06 |
 | `viewer.setPins(pins)` / `viewer.addPin(pin)` / `viewer.removePin(id)` | implemented: numbered buttons over the model in list order, dimmed while the model hides them | W05 |
 | `viewer.enablePinPlacing(on)` | implemented: while on, a click on the model emits `pin-place`; while the measure tool is also on, it takes the click | W05 |
-| `viewer.setActivePin(id)` / `viewer.focusPin(id)` | implemented: highlight a pin; fly the camera to it, facing its surface | W05 |
+| `viewer.setActivePin(id)` / `viewer.focusPin(id)` | implemented: highlight a pin; fly the camera to it, facing its surface, to where nothing hides it | W05, W08 |
 | `viewer.toScreen(point)` | implemented: a point in the file's own coordinates to CSS pixels on the canvas, for the page's own labels; `null` before the first model | W07 |
 | `viewer.on(type, handler)` | implemented, returns an unsubscribe function | W01 |
 | `viewer.dispose()` | implemented, a second call does nothing | W01 |
@@ -106,7 +126,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | Event | Payload | Status | Target week |
 |---|---|---|---|
 | `progress` | `{ url, loaded, total }`, `total` is `null` when the size is unknown or cannot be trusted | implemented | W01 |
-| `loaded` | `{ url, triangles, size, center }` | implemented | W01 |
+| `loaded` | `{ url, triangles, points, size, center }`, `points` is 0 for a model with a surface | implemented; `points` added in W08 | W01, W08 |
 | `error` | `{ code, message, httpStatus?, cause? }`, `code` is `'load'`, `'environment'` or `'device-lost'` | implemented; `code` and `httpStatus` added in W02 | W01, W02 |
 | `measure` | `{ start, end, distance, surfaceDistance }`, model units; `surfaceDistance` is `null` on a point cloud | implemented | W06 |
 | `angle` | `{ points, degrees }`, the corner is `points[1]` | implemented | W06 |
@@ -121,9 +141,11 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 - **Transparent canvas:** the viewer draws only the model and its shadow. The container's CSS background is what shows behind them. `showBackground: true` shows the HDR panorama instead.
 - **Camera fit:** the whole model fits in any container shape, including a tall, narrow panel, with a 20 % margin. When the container resizes, the camera refits, until the user first drags or zooms. From then on their view stays. `load()` and `resetView()` give the framing back to the viewer.
 - **Camera limits:** panning keeps the orbit centre within one model radius of the model's centre, so the model cannot be lost. The mouse wheel zooms towards the pointer.
-- **Solid models:** the camera cannot enter a mesh. Zooming, turning and panning stop just before the surface, and a flight to a pin goes around the model, not through it. Point clouds are not solid: the camera may fly into them.
+- **Solid models:** the camera cannot enter a mesh. Zooming, turning and panning stop just before the surface. Point clouds are not solid: the camera may fly into them.
+- **Flights to a pin:** the camera goes around the model, not through it, and stops where nothing hides the pin. Where no way is free (out of a room, for example), and for users who asked their system for less motion, it jumps.
+- **Saved views:** on a canvas of another shape `setView()` steps back or comes closer, so that the same part of the model fits. The view then stays when the container resizes, like one the user chose.
 - **PLY files:** a PLY with faces (the pipeline's Poisson mesh) becomes a lit mesh with its vertex colours, and normals are computed when the file has none. A PLY without faces (a sparse export) becomes a 1-pixel point cloud: WebGPU draws no bigger points.
-- **Failed load:** `load()` rejects and emits `error` with `code: 'load'`, and the current model stays on screen. If the server answered, `httpStatus` holds its status (404, 401, ...). A model whose vertex positions are NaN or infinite fails the same way.
+- **Failed load:** `load()` rejects and emits `error` with `code: 'load'`, and the current model stays on screen. If the server answered, `httpStatus` holds its status (404, 401, ...). A model whose vertex positions are NaN or infinite, and a PLY without points, fail the same way.
 - **Overlapping loads:** a newer `load()`, or `dispose()`, cancels the download in progress. The replaced call rejects with an `Error` whose `name` is `'AbortError'` and emits no `error` event. Handle it with `if (error.name === 'AbortError') return;`.
 - **Progress:** `total` is `null` unless the server sent a size and `loaded` has not passed it. A compressed response announces its compressed size, while `loaded` counts the uncompressed bytes.
 - **Lost graphics device:** `error` fires with `code: 'device-lost'` and the canvas stops updating. There is no automatic recovery, so offer a reload.
@@ -182,16 +204,23 @@ viewer/
 │  ├─ model.ts         Loaded-model helpers: free memory, count triangles, prepare textures,
 │  │                   build a PLY mesh, turn a model upright
 │  ├─ shadow.ts        Ground contact shadow
+│  ├─ environments.ts  The generated studio and outdoor light
+│  ├─ collision.ts     Keeps the camera outside the model
+│  ├─ surface.ts       The path of a distance over the surface
+│  ├─ measure.ts       Lengths, angles and units
+│  ├─ overlay.ts       Measuring lines and labels over the canvas
+│  ├─ pins.ts          Pin buttons over the canvas, where to look at a pin from, flight paths
 │  ├─ loading.ts       Model format, progress payload and error helpers
 │  ├─ framing.ts       Camera distance maths
 │  ├─ main.tsx, app.tsx, app.css   Frontend shell and routes
 │  └─ pages/           Frontend pages: gallery, upload, sign-in, and the viewer page with its
-│                      tool dock and panel (viewer-parts.tsx, viewer-text.ts, viewer.css)
+│                      tool dock, panel and tour card (viewer-parts.tsx, viewer-text.ts,
+│                      viewer.css) and the link to a view (viewer-link.ts)
 ├─ test/               Unit tests (Node's test runner)
 └─ e2e/                Browser tests (Playwright) with models generated in the test code
 ```
 
-Only `viewer.ts`, `model.ts` and `shadow.ts` import three. `loading.ts` and `framing.ts` have no three import, so Node tests them without a browser.
+`framing.ts`, `loading.ts`, `measure.ts`, `pins.ts` and `viewer-link.ts` have no three import, so Node tests them without a browser.
 
 ## Asset credits
 

@@ -1,0 +1,155 @@
+\section{3D Model Viewer}
+
+The viewer shows the models made by the pipeline in an ordinary web browser, without a plug-in. A visitor can turn and zoom a model, change its light, measure it, mark places on it with pins, follow a guided tour through the pins, and send somebody a link to exactly what is on the screen. This chapter describes how the viewer works and why it is built this way. The full list of functions, options and events is in \texttt{viewer/README.md}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{./images/viewer/w08/guided-tour.jpg}
+    \caption{The viewer page during a guided tour. Top left: the model's name and size, and the card of the tour. Right: the panel with the pins. Bottom: the tools.}
+    \label{fig:viewer-tour}
+\end{figure}
+
+\subsection{Structure}
+
+The viewer has two layers.
+
+\begin{itemize}
+    \item \textbf{The engine} (\texttt{viewer/src}) draws the model, moves the camera, measures, and places pins. It is written in TypeScript on top of the Three.js library. Its public interface contains no Three.js types, so the rest of the frontend does not depend on Three.js.
+    \item \textbf{The viewer page} (\texttt{viewer/src/pages}) is a React page that embeds the engine. It owns everything around the picture: the toolbar, the panel, the messages, the card of the tour, and the link to a view.
+\end{itemize}
+
+The page gets the engine from one function and then calls its methods and listens to its events:
+
+\begin{lstlisting}[caption={Embedding the viewer in a page}, label={lst:viewer-embed}]
+const viewer = await createViewer(container);
+viewer.on('error', ({ code, message }) => showError(code, message));
+await viewer.load('/models/eagle-dense.ply', { up: [0.2014, -0.6971, -0.6881] });
+\end{lstlisting}
+
+Calculations that need neither the browser nor Three.js (framing, lengths and units, camera flights, reading and writing links) are in separate files. The unit tests run these files directly.
+
+\subsection{Rendering}
+
+Three.js draws with WebGPU. In a browser without WebGPU the same code runs on WebGL~2; the renderer chooses when it starts. Browsers offer WebGPU only to pages from \texttt{https} or \texttt{localhost}.
+
+The light on a model has three parts.
+
+\begin{itemize}
+    \item \textbf{The environment} lights the model from all sides. It is either a photograph of a studio with a high dynamic range, or one of three small generated scenes (studio, outdoor, room) that need no download. Three.js filters it in advance (PMREM), so a rough surface reflects a blurred version of it and a smooth surface a sharp one.
+    \item \textbf{The key light} is one directional light with an adjustable strength and colour. It brings out the relief of a surface.
+    \item \textbf{The ground shadow} is a contact shadow: it is darkest where the model touches the ground. A camera under the model looks straight up and stores, in an image of $512 \times 512$ pixels, how close the surface above each pixel is to the ground. The image is blurred and shown on the ground. The model never moves, so this happens once per model and not in every frame.
+\end{itemize}
+
+The brightness of the result is mapped to the screen with the \emph{neutral} curve by default, because it keeps the colours closest to those in the photographs. The ACES and AgX curves can be chosen instead.
+
+\subsection{Loading a model}
+
+The viewer opens GLB and glTF files, and the PLY files that the pipeline exports. COLMAP writes PLY files with colours but without normals, and a surface without normals looks black under every light, so the viewer computes them.
+
+COLMAP also keeps the coordinate system of the first photograph, in which $+Y$ points down. A model can therefore be loaded together with its \emph{up} direction. The viewer turns the object and leaves its vertices alone. Everything that is said about a model from outside, such as pins, measured points and saved views, uses the coordinates of the file, so it stays valid when the model is later shown in another orientation.
+
+A new model replaces the current one only after it was downloaded, read and measured. A file that is missing or cannot be read leaves the current model on the screen, and the page shows what went wrong. Starting a new load cancels the one in progress.
+
+\subsection{Camera}
+
+\paragraph{Framing.} After loading, the whole model has to be visible in a window of any shape. The camera has a vertical field of view of $45^\circ$. In a window with the aspect ratio $a$ (width divided by height), the two half angles of view are
+\[
+    \varphi_v = 22.5^\circ, \qquad \varphi_h = \arctan(a \tan \varphi_v).
+\]
+A sphere of radius $r$ around the model fits into both when the camera stands at the distance
+\[
+    d(a) = 1.2 \cdot \frac{r}{\sin(\min(\varphi_v, \varphi_h))}
+\]
+from its centre. The factor 1.2 leaves a margin.
+
+\paragraph{Staying outside.} A scan is a thin shell, and from inside it looks broken. Every move of the camera is therefore tested: a ray is cast from the old position to the new one, and if it meets the surface, or stops closer to it than one fiftieth of $r$, the move is undone. When the slow automatic turn is stopped in this way, it goes on in the other direction.
+
+\paragraph{Fast ray casting.} These tests, clicks on the model and the visibility of pins all need ray casting, and a scan has millions of triangles. The \texttt{three-mesh-bvh} library sorts the triangles into a tree of nested boxes, so that one ray is compared with a few hundred triangles instead of all of them. Building the tree takes 1.7~s for our largest scan (3.2~million triangles), so it is built when it is needed for the first time and not while the model is loading.
+
+\subsection{Measuring}
+
+There are three tools: distance (two clicks), angle (three clicks) and height (two clicks).
+
+A distance is given as a straight line and, where that is longer by more than 1\,\%, also along the surface, the way a tape measure would lie on it. For the second value, 63 rays are cast onto the surface between the two points, at right angles to the straight line. The hits are joined to a path, which is smoothed over five points. Without the smoothing, the noise of a scan would make every surface path too long.
+
+Photographs alone do not tell how large an object is, so a scan starts without a unit. The user measures one part whose real length is known and types this length. The viewer computes the scale in metres per model unit, and all measurements switch to real units.
+
+\subsection{Pins and the guided tour}
+
+A pin marks a point on the surface and has a title and a note. Pins are HTML buttons over the picture. This keeps them sharp on any screen and makes them usable with the keyboard and a screen reader. In every frame the engine calculates where the pins are on the screen, and ten times per second it checks with ray casting which of them are hidden behind the model. Hidden pins are dimmed.
+
+The \emph{Start tour} button leads through the pins in the order of the list. A card shows the title and the note of the current pin, with buttons for the previous and the next one, and the camera flies from pin to pin. The tour works with the keyboard alone. If the system is set to reduce motion, the camera jumps instead of flying.
+
+\paragraph{Where to look from.} The camera should see the surface around the pin from the front, but without turning more than necessary. Let $\vec{n}$ be the surface normal at the pin and $\vec{v}$ the current direction from the point the camera looks at to the camera, both of length 1. The first choice is the direction
+\[
+    \vec{d} = \frac{0.75\,\vec{n} + 0.25\,\vec{v}}{|0.75\,\vec{n} + 0.25\,\vec{v}|}
+\]
+at a distance of $0.6\,r$ from the pin. If another part of the model is in the way, the viewer tries other directions. It spreads 100 directions evenly over a sphere (a spiral with the golden angle), keeps those in front of the surface, and goes through them beginning with the one closest to $\vec{d}$. The first one with a free line of sight is taken. The line is tested from both ends, because many surfaces are drawn from one side only and a ray from behind does not meet them.
+
+\paragraph{How to get there.} On a straight line between two pins the camera would often go through the model. It therefore moves on an arc around the model's centre. In spherical coordinates the angle around the vertical axis changes along the shorter way round, and the angle above the ground and the distance from the centre change evenly, so the camera passes beside the model and neither under the floor nor over the top. Before the start the path is tested against the model in 32 steps. If it touches the model, the path is bent outwards by
+\[
+    h \sin(\pi t), \qquad 0 \le t \le 1,
+\]
+where $h$ is chosen so that the middle of the path is at least $1.2\,r$ away from the centre. If that path is not free either, for example from the inside of a room, the camera jumps. A flight takes 0.6~s, and 0.3~s more for each radian of the turn.
+
+\subsection{Link to a view}
+
+The \emph{Copy link to this view} button makes a link that opens the same model with the same camera and the same light. All of it is in the address, so nothing has to be stored on the server:
+
+\begin{lstlisting}[caption={A link to a view}, label={lst:viewer-link}]
+/viewer?model=eagle&camera=1_0.5_2_0_0.2_0_1.78&environment=Outdoor&exposure=1.5
+\end{lstlisting}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{|l|p{9.5cm}|}
+        \hline
+        \textbf{Parameter} & \textbf{Meaning} \\ \hline
+        \texttt{model} & The model's id. \\ \hline
+        \texttt{camera} & Seven numbers: the position of the camera and the point it looks at, both in the coordinates of the file, and the aspect ratio of the window. \\ \hline
+        \texttt{environment} & \texttt{Studio HDR}, \texttt{Studio}, \texttt{Outdoor}, \texttt{Room} or \texttt{None}. \\ \hline
+        \texttt{showBackground} & \texttt{true} shows the studio photograph behind the model. \\ \hline
+        \texttt{environmentStrength} & Strength of the environment light, 0 to 3. \\ \hline
+        \texttt{exposure} & Brightness of the whole picture, 0 to 3. \\ \hline
+        \texttt{toneMapping} & The curve for the brightness: \texttt{neutral}, \texttt{aces}, \texttt{agx} or \texttt{none}. \\ \hline
+        \texttt{keyLight} & Strength of the key light, 0 to 5. \\ \hline
+        \texttt{keyLightColor} & Colour of the key light, for example \texttt{\#ff8800}. \\ \hline
+        \texttt{groundShadow} & Strength of the ground shadow, 0 to 1. \\ \hline
+    \end{tabular}
+    \caption{Parameters of a link. Light settings that were not changed are left out.}
+    \label{tab:viewer-link}
+\end{table}
+
+Anybody can type an address by hand, so the page does not trust it: a value that is missing, unreadable or out of range is replaced by the starting value, and the rest of the link still works.
+
+A view made on a wide monitor would be cut off at the sides of a phone. For this reason the link contains the aspect ratio $a_1$ of the first window. In a window with the ratio $a_2$ the distance between the camera and its target is multiplied by $d(a_2) / d(a_1)$, the ratio of the two framing distances from above.
+
+\subsection{Tests}
+
+The unit tests run in Node.js and cover the calculations. The browser tests use Playwright: they open the real page, click and drag like a user, and check the result on the screen. Most of them use small models generated in the test code, such as a box of $1 \times 0.5 \times 0.25$~m, so every expected length, angle and position is known exactly. At the end of week~8 there are 82 unit tests and 124 browser tests.
+
+The speed was measured on a laptop with an Intel Core i5-8300H processor and a GeForce GTX~1050~Ti graphics card, in Chrome with WebGPU. During a tour of the scan with 3.2~million triangles, 95\,\% of the frames took no longer than 16.7~ms (60 frames per second), and the slowest took 33~ms.
+
+\subsection{Installation and requirements}
+
+Building the frontend needs Node.js 22.18 or newer:
+
+\begin{lstlisting}[caption={Building the frontend}, label={lst:viewer-build}]
+cd viewer
+npm ci
+npm run dev      # development server on http://localhost:5173
+npm run build    # production files in viewer/dist
+\end{lstlisting}
+
+The files in \texttt{viewer/dist} can be served by any static web server that follows two rules. Unknown addresses such as \texttt{/viewer} must be answered with \texttt{index.html}, because the pages are switched in the browser. The site should use \texttt{https}; without it browsers offer neither WebGPU nor access to the clipboard. The viewer still works in that case: it draws with WebGL~2, and puts the link to a view into the address bar instead of copying it.
+
+The viewer was developed and tested in Chrome and Edge. Current versions of Firefox and Safari support the same standards, but the viewer has not been tested in them yet.
+
+\subsection{Known limits}
+
+\begin{itemize}
+    \item Pins and measurements are kept only while the page is open. A link therefore contains the model, the camera and the light, but not the pins.
+    \item The address of the backend, \texttt{http://localhost:8000}, is fixed in the code of the frontend. It has to become a setting before the system is installed on a server.
+    \item Point clouds are drawn with points of one pixel, because WebGPU has no larger ones.
+    \item If the browser takes the graphics card away from the page, the page reports it, but has to be reloaded.
+\end{itemize}
