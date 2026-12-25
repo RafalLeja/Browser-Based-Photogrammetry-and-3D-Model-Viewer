@@ -91,8 +91,10 @@ export function prepareModel(root: THREE.Object3D, anisotropy: number): void {
  * Builds the object for a PLY from our pipeline: a mesh (the Poisson surface) or, without
  * faces, a point cloud (the sparse export). COLMAP writes vertex colours but no normals, and a
  * mesh without normals looks black under every light, so they are computed when missing.
+ * PLYLoader reads anything that is not a PLY, such as a web page, as one without points.
  */
 export function plyObject(geometry: THREE.BufferGeometry): THREE.Mesh | THREE.Points {
+  if (!geometry.attributes.position?.count) throw new Error('it is not a PLY file, or it has no points');
   const vertexColors = geometry.hasAttribute('color');
   if (!geometry.index) {
     // 1 px points: WebGPU cannot draw bigger point primitives.
