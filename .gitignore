@@ -169,6 +169,8 @@ venv.bak/
 # mkdocs/Zensical documentation
 /site
 
+/images
+
 # mypy
 .mypy_cache/
 .dmypy.json
