@@ -38,6 +38,7 @@
   padding: 8px 16px;
   cursor: pointer;
   border-radius: 4px;
+  text-decoration: none;
 }
 
 .nav-btn.active {
@@ -195,4 +196,36 @@
 
 #status .error {
   color: #ff8080;
+}
+
+body {
+  background-color: #f6f4ef;
+  background-image:
+    radial-gradient(circle at 88% 8%, rgba(217, 107, 67, 0.14) 0%, transparent 38%),
+    radial-gradient(circle at 12% 28%, rgba(59, 130, 246, 0.08) 0%, transparent 35%),
+    radial-gradient(rgba(20, 21, 26, 0.11) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+  min-height: 100vh;
+}
+
+header a,
+header a:visited,
+nav a,
+nav a:visited,
+.nav-btn,
+.nav-btn:visited {
+  color: #14151a;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  transition: all 0.2s ease;
+}
+
+header a:hover,
+nav a:hover,
+.nav-btn:hover {
+  color: #d96b43;
+  background-color: rgba(217, 107, 67, 0.1);
 }
