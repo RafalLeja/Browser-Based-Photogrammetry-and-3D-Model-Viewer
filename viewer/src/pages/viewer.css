@@ -14,10 +14,16 @@
   position: relative;
   height: 100%;
   overflow: hidden;
+  color-scheme: dark; /* Scrollbars and other parts the browser draws. */
   color: var(--vp-text);
   font-size: 14px;
   line-height: 1.45;
   background: radial-gradient(ellipse at 50% 35%, #2b2d34 0%, #16171b 60%, #0e0f12 100%);
+}
+
+/* On a phone, pulling the page down would reload it, and the pins and measurements would be gone. */
+:is(html, body):has(.vp) {
+  overscroll-behavior-y: none;
 }
 
 /* app.css sets a font on every element, so the page sets its own on every element too. */
@@ -128,6 +134,13 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* What just happened lies over everything else, the phone's bottom sheet included. */
+.vp-notice,
+.vp-loading,
+.vp-error {
+  z-index: 1;
 }
 
 .vp-drop {
@@ -714,9 +727,16 @@ label.vp-field,
   color: var(--vp-amber);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1240px) {
+  /* Under the model chip, which can reach this far. */
   .vp-hint {
     top: 92px;
+  }
+
+  /* Beside the open panel, not under it. */
+  .vp:has(.vp-panel[data-open='true']) :is(.vp-hint, .vp-notice, .vp-loading, .vp-error) {
+    left: calc(50% - 168px);
+    max-width: calc(100% - 368px);
   }
 }
 
@@ -736,7 +756,7 @@ label.vp-field,
     font-size: 14px;
   }
 
-  .vp-chip-triangles,
+  .vp-chip-count,
   .vp-badge {
     display: none;
   }
@@ -747,6 +767,12 @@ label.vp-field,
 
   .vp-hint {
     top: 60px;
+  }
+
+  /* The sheet is below, so the messages keep the whole width. */
+  .vp:has(.vp-panel[data-open='true']) :is(.vp-hint, .vp-notice, .vp-loading, .vp-error) {
+    left: 50%;
+    max-width: calc(100% - 32px);
   }
 
   .vp-dock {

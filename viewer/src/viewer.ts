@@ -367,7 +367,7 @@ class ViewerImpl implements Viewer {
       disposeModel(model);
       throw this.fail('load', `Failed to load model "${url}"`, cause);
     }
-    const { box, triangles } = measured;
+    const { box, triangles, points } = measured;
 
     prepareModel(model, this.anisotropy);
 
@@ -398,6 +398,7 @@ class ViewerImpl implements Viewer {
     const info: ModelInfo = {
       url,
       triangles,
+      points,
       size: toVec3(size),
       center: toVec3(center),
     };

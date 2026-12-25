@@ -61,6 +61,15 @@ export function countTriangles(root: THREE.Object3D): number {
   return triangles;
 }
 
+/** Points of all point clouds. A mesh is not made of points, so it counts 0. */
+function countPoints(root: THREE.Object3D): number {
+  let points = 0;
+  root.traverse((object) => {
+    if (object instanceof THREE.Points) points += object.geometry.attributes.position?.count ?? 0;
+  });
+  return points;
+}
+
 /**
  * Runs once on a new model, before its first render.
  * - Anisotropy keeps textures sharp on surfaces seen at a flat angle, such as a floor or the
@@ -117,11 +126,11 @@ export function orientUp(root: THREE.Object3D, up: Vec3): void {
 }
 
 /**
- * Bounding box and triangle count, measured before the model replaces the current one.
+ * Bounding box, triangle and point count, measured before the model replaces the current one.
  * Throws when a vertex position is NaN or infinite: such a model cannot be framed, and the
  * camera maths would turn every camera value into NaN.
  */
-export function measureModel(root: THREE.Object3D): { box: THREE.Box3; triangles: number } {
+export function measureModel(root: THREE.Object3D): { box: THREE.Box3; triangles: number; points: number } {
   // precise: from the vertices. A turned bounding box is looser, so the shadow would float.
   const box = new THREE.Box3().setFromObject(root, true);
   // An empty box reports size and centre 0, so an empty model passes and shows nothing.
@@ -129,5 +138,5 @@ export function measureModel(root: THREE.Object3D): { box: THREE.Box3; triangles
   const center = box.getCenter(new THREE.Vector3());
   const finite = [...size.toArray(), ...center.toArray()].every(Number.isFinite);
   if (!finite) throw new Error('its vertex positions are not finite numbers (NaN or Infinity)');
-  return { box, triangles: countTriangles(root) };
+  return { box, triangles: countTriangles(root), points: countPoints(root) };
 }
