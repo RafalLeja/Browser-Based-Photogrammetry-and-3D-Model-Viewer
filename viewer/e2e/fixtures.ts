@@ -46,16 +46,13 @@ function meshGlb(positions: number[], normals: number[], indices: number[], colo
   return Buffer.concat([header, chunk(0x4e4f534a, paddedText), chunk(0x004e4942, bin)]);
 }
 
-/** A w × h × d box standing on y = 0, centred in x and z: 12 triangles. */
-export function boxGlb(w = 1, h = 0.5, d = 0.25, color: RGBA = [0.7, 0.7, 0.7, 1]): Buffer {
+/** Adds a w × h × d box standing on y = 0, centred on `x` and on z = 0, to the three lists. */
+function addBox(positions: number[], normals: number[], indices: number[], w: number, h: number, d: number, x = 0): void {
   const half = [w / 2, h / 2, d / 2];
-  const center = [0, h / 2, 0];
+  const center = [x, h / 2, 0];
   // Per face: the axis its normal follows, the normal's sign, and two axes u, v with u × v = normal,
   // so the corners below run counter-clockwise seen from outside.
   const faces = [[0, 1, 1, 2], [0, -1, 2, 1], [1, 1, 2, 0], [1, -1, 0, 2], [2, 1, 0, 1], [2, -1, 1, 0]];
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
   for (const [axis, sign, u, v] of faces) {
     const first = positions.length / 3;
     for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
@@ -70,7 +67,31 @@ export function boxGlb(w = 1, h = 0.5, d = 0.25, color: RGBA = [0.7, 0.7, 0.7, 1
     }
     indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
   }
+}
+
+/** A w × h × d box standing on y = 0, centred in x and z: 12 triangles. */
+export function boxGlb(w = 1, h = 0.5, d = 0.25, color: RGBA = [0.7, 0.7, 0.7, 1]): Buffer {
+  const [positions, normals, indices]: number[][] = [[], [], []];
+  addBox(positions, normals, indices, w, h, d);
   return meshGlb(positions, normals, indices, color);
+}
+
+/** Two walls 0.5 high and 1 deep, facing each other over a gap from x = -0.1 to x = 0.1. */
+export function slotGlb(): Buffer {
+  const [positions, normals, indices]: number[][] = [[], [], []];
+  for (const x of [-0.3, 0.3]) addBox(positions, normals, indices, 0.4, 0.5, 1, x);
+  return meshGlb(positions, normals, indices, [0.7, 0.7, 0.7, 1]);
+}
+
+/** A box 0.4 wide, 0.4 high and 0.2 deep, with a one-sided panel of that size 0.1 in front of it. */
+export function panelGlb(): Buffer {
+  const [positions, normals, indices]: number[][] = [[], [], []];
+  addBox(positions, normals, indices, 0.4, 0.4, 0.2);
+  const first = positions.length / 3;
+  positions.push(-0.2, 0, 0.2, 0.2, 0, 0.2, 0.2, 0.4, 0.2, -0.2, 0.4, 0.2);
+  normals.push(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1);
+  indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  return meshGlb(positions, normals, indices, [0.7, 0.7, 0.7, 1]);
 }
 
 /** Half a cylinder of radius r lying along z, curved side up, flat side on y = 0. */

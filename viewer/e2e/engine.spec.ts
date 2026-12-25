@@ -7,13 +7,18 @@ import {
   serveFixtures, settle, toScreen, type WithCamera,
 } from './helpers.ts';
 
+/** Auto-turn takes half a minute per turn; the tests speed it up through the private controls. */
+type WithControls = { controls: { autoRotateSpeed: number } };
+
 const CORNERS: Vec3[] = [-0.5, 0.5].flatMap((x) => [0, 0.5].flatMap((y) => [-0.125, 0.125].map((z): Vec3 => [x, y, z])));
 const BOX_MIN: Vec3 = [-0.5, 0, -0.125];
 const BOX_MAX: Vec3 = [0.5, 0.5, 0.125];
 const FRONT_PIN = { id: 'p1', position: [0, 0.1, 0.125] as Vec3, normal: [0, 0, 1] as Vec3, title: 'Front' };
+const BACK_PIN = { id: 'p2', position: [0, 0.25, -0.125] as Vec3, normal: [0, 0, -1] as Vec3, title: 'Back' };
 
 const insideBox = ([x, y, z]: Vec3) => Math.abs(x) < 0.5 && y > 0 && y < 0.5 && Math.abs(z) < 0.125;
 const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+const apart = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** True when the straight segment from a to b passes through the box (slab test). */
 function segmentHitsBox(a: Vec3, b: Vec3): boolean {
@@ -38,6 +43,42 @@ async function openBox(page: Page, delayMs = 0) {
   await serveFixtures(page, delayMs);
   await openViewer(page);
   await loadFixture(page, 'box.glb');
+}
+
+/** Goes to a pin and returns where the camera was in every frame of the flight. */
+async function flightPath(page: Page, id: string): Promise<Vec3[]> {
+  return page.evaluate(
+    (pin) =>
+      new Promise<Vec3[]>((resolve) => {
+        const position = (window.__viewer as unknown as WithCamera).camera.position;
+        const samples: Vec3[] = [];
+        const begin = performance.now();
+        window.__viewer.focusPin(pin);
+        const step = () => {
+          samples.push([position.x, position.y, position.z]);
+          if (performance.now() - begin < 1800) requestAnimationFrame(step);
+          else resolve(samples);
+        };
+        step();
+      }),
+    id,
+  );
+}
+
+/** Fails when the camera passed through the box between two frames. */
+function expectOutside(path: Vec3[]) {
+  expect(path.length).toBeGreaterThan(10);
+  for (let i = 1; i < path.length; i++) {
+    expect(segmentHitsBox(path[i - 1], path[i]), `from ${path[i - 1]} to ${path[i]}`).toBe(false);
+  }
+}
+
+async function expectCentred(page: Page, point: Vec3) {
+  const box = await canvasBox(page);
+  const screen = await toScreen(page, point);
+  const c = centerOf(box);
+  expect(Math.abs(screen.x - c.x)).toBeLessThan(box.width * 0.15);
+  expect(Math.abs(screen.y - c.y)).toBeLessThan(box.height * 0.15);
 }
 
 async function zoomIn(page: Page, check?: (step: number) => Promise<void>) {
@@ -160,31 +201,140 @@ test('flying to a pin goes around the model, not through it', async ({ page }) =
   // Half the canvas height sideways is half a turn: the camera ends up behind the box.
   await drag(page, centerOf(box), box.height / 2, 0);
   await settle(page);
+  expectOutside(await flightPath(page, 'p1'));
+  await expectCentred(page, FRONT_PIN.position);
+});
 
-  const path = await page.evaluate(
-    () =>
-      new Promise<Vec3[]>((resolve) => {
-        const viewer = window.__viewer;
-        const position = (viewer as unknown as WithCamera).camera.position;
-        const samples: Vec3[] = [];
-        const begin = performance.now();
-        viewer.focusPin('p1');
-        const step = () => {
-          samples.push([position.x, position.y, position.z]);
-          if (performance.now() - begin < 900) requestAnimationFrame(step);
-          else resolve(samples);
-        };
-        step();
-      }),
-  );
-  for (let i = 1; i < path.length; i++) {
-    expect(segmentHitsBox(path[i - 1], path[i]), `from ${path[i - 1]} to ${path[i]}`).toBe(false);
+test('flying from pin to pin close to the model stays outside it', async ({ page }) => {
+  await openBox(page);
+  const front = { ...FRONT_PIN, position: [0, 0.25, 0.125] as Vec3 };
+  await page.evaluate((pins) => window.__viewer.setPins(pins), [front, BACK_PIN]);
+  await flightPath(page, front.id);
+  // Both pins are looked at from closer than the box is wide, so a level half turn would cut it.
+  for (const pin of [BACK_PIN, front]) {
+    const path = await flightPath(page, pin.id);
+    expectOutside(path);
+    expect(path.some(([x]) => Math.abs(x) > 0.5), 'flies round the side instead of jumping').toBe(true);
+    await expectCentred(page, pin.position);
   }
+});
+
+test('a flight to the far side turns sideways, not under the floor or over the top', async ({ page }) => {
+  await openBox(page);
+  // One pin lies a little lower than the other, so the shortest way round is under the box.
+  await page.evaluate((pins) => window.__viewer.setPins(pins), [FRONT_PIN, BACK_PIN]);
+  await flightPath(page, 'p1');
+  const heights = (await flightPath(page, 'p2')).map(([, y]) => y);
+  const [start, end] = [heights[0], heights[heights.length - 1]];
+  expect(Math.min(...heights)).toBeGreaterThan(Math.min(start, end) - 0.05);
+  expect(Math.max(...heights)).toBeLessThan(Math.max(start, end) + 0.05);
+});
+
+test('a pin with something in front of it is still in plain sight after flying to it', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'slot.glb');
+  // On the left wall of a gap 0.2 wide. Straight ahead, the camera would be inside the right wall.
+  const pin = { id: 'gap', position: [-0.1, 0.3, 0] as Vec3, normal: [1, 0, 0] as Vec3, title: 'Gap' };
+  await page.evaluate((p) => window.__viewer.setPins([p]), pin);
+  await flightPath(page, 'gap');
+  const [x, y, z] = await camera(page);
+  const insideWall = Math.abs(x) > 0.1 && Math.abs(x) < 0.5 && y > 0 && y < 0.5 && Math.abs(z) < 0.5;
+  expect(insideWall, `the camera is at ${[x, y, z]}`).toBe(false);
+  await expectCentred(page, pin.position);
+  await expect(page.locator('.vw-pin')).not.toHaveAttribute('data-occluded');
+});
+
+test('a pin behind a one-sided panel is looked at past the panel', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'panel.glb');
+  // From the pin the panel is seen from behind, where it is not drawn; from the front it hides the pin.
+  const pin = { id: 'behind', position: [0, 0.2, 0.1] as Vec3, normal: [0, 0, 1] as Vec3, title: 'Behind' };
+  await page.evaluate((p) => window.__viewer.setPins([p]), pin);
+  await flightPath(page, 'behind');
+  await expectCentred(page, pin.position);
+  await expect(page.locator('.vw-pin')).not.toHaveAttribute('data-occluded');
+});
+
+test('with reduced motion the camera is at the pin at once, even during a glide', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openBox(page);
+  await page.evaluate((pin) => window.__viewer.setPins([pin]), BACK_PIN);
+  await drag(page, centerOf(await canvasBox(page)), 200, 0);
+  await page.evaluate(() => window.__viewer.focusPin('p2'));
+  const first = await camera(page);
   await settle(page);
+  expect(apart(await camera(page), first)).toBeLessThan(1e-3);
+  await expectCentred(page, BACK_PIN.position);
+});
+
+test('the view can be reset during a flight and during a glide', async ({ page }) => {
+  await openBox(page);
+  const fresh = await camera(page);
+  await page.evaluate((pin) => {
+    window.__viewer.setPins([pin]);
+    window.__viewer.focusPin(pin.id);
+  }, BACK_PIN);
+  await page.waitForTimeout(200);
+  expect(apart(await camera(page), fresh), 'the flight has started').toBeGreaterThan(0.01);
+  await page.evaluate(() => window.__viewer.resetView());
+  await settle(page);
+  expect(apart(await camera(page), fresh), 'after a reset in flight').toBeLessThan(1e-3);
+
+  await drag(page, centerOf(await canvasBox(page)), 300, 0);
+  await page.evaluate(() => window.__viewer.resetView());
+  await settle(page);
+  expect(apart(await camera(page), fresh), 'after a reset in a glide').toBeLessThan(1e-3);
+});
+
+test('a model loaded during a glide starts in the default view', async ({ page }) => {
+  await openBox(page);
+  const fresh = await camera(page);
+  await drag(page, centerOf(await canvasBox(page)), 300, 0);
+  await loadFixture(page, 'box.glb');
+  expect(apart(await camera(page), fresh)).toBeLessThan(1e-3);
+});
+
+test('auto-turn close to the model swings back instead of sticking to it', async ({ page }) => {
+  await openBox(page);
+  await page.evaluate((pin) => {
+    window.__viewer.setPins([pin]);
+    window.__viewer.setAutoRotate(true);
+  }, FRONT_PIN);
+  await flightPath(page, 'p1');
+  const path = await page.evaluate(async () => {
+    const viewer = window.__viewer as unknown as WithCamera & WithControls;
+    viewer.controls.autoRotateSpeed = 40; // A turn in 1.5 s.
+    const samples: Vec3[] = [];
+    const end = performance.now() + 5000;
+    while (performance.now() < end) {
+      const { x, y, z } = viewer.camera.position;
+      samples.push([x, y, z]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return samples;
+  });
+  for (const position of path) expect(insideBox(position), `the camera is at ${position}`).toBe(false);
+  // It turns both ways, and it is still turning at the end.
+  const xs = path.map(([x]) => x);
+  expect(Math.min(...xs)).toBeLessThan(-0.1);
+  expect(Math.max(...xs)).toBeGreaterThan(0.1);
+  const last = xs.slice(-20);
+  expect(Math.max(...last) - Math.min(...last), 'moves in the last two seconds').toBeGreaterThan(0.1);
+});
+
+test('the wheel zooms over a pin too', async ({ page }) => {
+  await openBox(page);
+  await page.evaluate((pin) => window.__viewer.setPins([pin]), FRONT_PIN);
+  await flightPath(page, 'p1');
+  const before = await camera(page);
   const pin = await toScreen(page, FRONT_PIN.position);
-  const c = centerOf(box);
-  expect(Math.abs(pin.x - c.x)).toBeLessThan(box.width * 0.15);
-  expect(Math.abs(pin.y - c.y)).toBeLessThan(box.height * 0.15);
+  await page.mouse.move(pin.x, pin.y);
+  expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)!.className, [pin.x, pin.y])).toBe('vw-pin');
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 200);
+  await settle(page);
+  expect(apart(await camera(page), FRONT_PIN.position)).toBeGreaterThan(apart(before, FRONT_PIN.position) * 1.1);
 });
 
 test('loading a model cancels a flight to a pin', async ({ page }) => {
@@ -238,4 +388,46 @@ test('the cursor is a crosshair while a tool waits for clicks', async ({ page })
   expect(await cursor()).toBe('crosshair');
   await page.evaluate(() => window.__viewer.enablePinPlacing(false));
   expect(await cursor()).toBe('grab');
+});
+
+test('a pinch is not a click: it places no pin, whichever finger lifts first', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await openBox(page);
+  await page.evaluate(() => {
+    const placed = ((window as unknown as { placed: number[] }).placed = []) as number[];
+    window.__viewer.enablePinPlacing(true);
+    window.__viewer.on('pin-place', () => placed.push(1));
+  });
+  const placed = () => page.evaluate(() => (window as unknown as { placed: number[] }).placed.length);
+  const { x, y } = await toScreen(page, [0, 0.25, 0.125]);
+  const cdp = await context.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number; id: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const still = { x, y, id: 1 };
+  const moving = (step: number) => ({ x: x + 60 + step * 16, y: y + 40 + step * 10, id: 2 });
+
+  // For touchEnd the list names the fingers that lift.
+  for (const [down, up] of [[[still], [still]], [[moving(0)], [moving(4)]]]) {
+    await touch('touchStart', down);
+    await touch('touchStart', [still, moving(0)]);
+    for (let step = 1; step <= 4; step++) await touch('touchMove', [still, moving(step)]);
+    await touch('touchEnd', up);
+    await touch('touchEnd', []);
+    // The other finger may lift first as well.
+    await touch('touchStart', down);
+    await touch('touchStart', [still, moving(0)]);
+    for (let step = 1; step <= 4; step++) await touch('touchMove', [still, moving(step)]);
+    await touch('touchEnd', [up[0].id === 1 ? moving(4) : still]);
+    await touch('touchEnd', []);
+  }
+  expect(await placed(), 'pins placed by pinches').toBe(0);
+
+  await page.evaluate(() => window.__viewer.resetView());
+  await settle(page);
+  const again = await toScreen(page, [0, 0.25, 0.125]);
+  await touch('touchStart', [{ ...again, id: 1 }]);
+  await touch('touchEnd', []);
+  await expect.poll(placed, { message: 'a tap still places one' }).toBe(1);
+  await context.close();
 });

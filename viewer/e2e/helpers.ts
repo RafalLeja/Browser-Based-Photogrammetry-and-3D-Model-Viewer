@@ -2,7 +2,7 @@
 // runs on the dev server or with ?e2e, so tests can project known 3D points to the screen.
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { LoadOptions, ModelInfo, ScreenPoint, Vec3, Viewer } from '../src/types.ts';
-import { boxGlb, halfCylinderGlb, pointsPly, pyramidPly } from './fixtures.ts';
+import { boxGlb, halfCylinderGlb, panelGlb, pointsPly, pyramidPly, slotGlb } from './fixtures.ts';
 
 declare global {
   interface Window {
@@ -24,7 +24,9 @@ const FIXTURES: Record<string, () => Buffer> = {
   'box.glb': () => boxGlb(),
   'half-cylinder.glb': () => halfCylinderGlb(),
   'pyramid.ply': () => Buffer.from(pyramidPly()),
+  'panel.glb': () => panelGlb(),
   'points.ply': () => Buffer.from(pointsPly()),
+  'slot.glb': () => slotGlb(),
 };
 
 /** Opens the viewer page on WebGL 2, with the backend's model list answered by `apiModels`. */
