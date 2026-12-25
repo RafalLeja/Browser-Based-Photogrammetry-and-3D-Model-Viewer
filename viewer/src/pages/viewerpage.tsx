@@ -7,7 +7,7 @@ import { MODELS, MODELS_LIST } from '../data/models';
 import { linkParams, sceneFrom, viewFrom, type EnvironmentName, type SceneSettings } from './viewer-link';
 import {
   CopyLink, Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab,
-  pinTitle, type Entry, type PinItem, type Tab,
+  TourCard, pinTitle, type Entry, type PinItem, type Tab,
 } from './viewer-parts';
 import { countText, hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
 import './viewer.css';
@@ -101,6 +101,7 @@ export function ViewerPage() {
   const [realLengthError, setRealLengthError] = useState('');
   const [pins, setPins] = useState<PinItem[]>([]);
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
+  const [touring, setTouring] = useState(false); // The guided tour stands at the selected pin.
 
   // Uses refs and state setters only, so the first render's copy (in the effects below) is enough.
   function open(entry: Entry, message = '') {
@@ -169,6 +170,7 @@ export function ViewerPage() {
         setRealLengthError('');
         setPins([]);
         setSelectedPin(null);
+        setTouring(false);
         created.setPins([]);
       });
       created.on('error', ({ code, message, httpStatus }) => {
@@ -272,6 +274,7 @@ export function ViewerPage() {
   function chooseTool(next: Tool) {
     const viewer = viewerRef.current;
     if (!viewer) return;
+    if (next !== 'move') setTouring(false);
     // A click does one job: measuring and pin placing are never on together.
     viewer.enablePinPlacing(next === 'pin');
     if (next === 'move' || next === 'pin') viewer.enableMeasure(false);
@@ -301,6 +304,7 @@ export function ViewerPage() {
       case 'help':
         return helpRef.current?.showModal();
       case 'escape':
+        if (touring) return endTour();
         if (clicks > 0 && tool !== 'move' && tool !== 'pin') {
           // Off and on again drops the started measurement and keeps the finished ones.
           viewer.enableMeasure(false);
@@ -419,17 +423,36 @@ export function ViewerPage() {
 
   function deletePin(id: string) {
     setPins(pins.filter((item) => item.id !== id));
-    if (selectedPin === id) setSelectedPin(null);
+    if (selectedPin === id) {
+      setSelectedPin(null);
+      setTouring(false);
+    }
     viewerRef.current?.removePin(id);
   }
 
   function removeAllPins() {
     setPins([]);
     setSelectedPin(null);
+    setTouring(false);
     viewerRef.current?.setPins([]);
   }
 
+  function startTour() {
+    chooseTool('move');
+    if (turning) run('turn'); // The camera rests at each pin.
+    if (window.matchMedia(PHONE).matches) setPanelOpen(false); // The sheet covers half of the model.
+    setTouring(true);
+    goToPin(pins[0].id);
+  }
+
+  function endTour() {
+    const hadFocus = document.activeElement?.closest('.vp-tour');
+    flushSync(() => setTouring(false));
+    if (hadFocus) document.getElementById('vp-start-tour')?.focus(); // The card and its buttons are gone.
+  }
+
   const shown = current ?? opening;
+  const stop = touring ? pins.findIndex((pin) => pin.id === selectedPin) : -1;
 
   return (
     <div className="vp" ref={rootRef}>
@@ -441,6 +464,7 @@ export function ViewerPage() {
         backend={backend}
       />
       <p className="vp-hint vp-glass" data-testid="hint" aria-live="polite">{hintFor(tool, clicks)}</p>
+      {stop >= 0 && <TourCard pins={pins} stop={stop} onGo={goToPin} onEnd={endTour} />}
       <Notice text={notice} onDismiss={() => setNotice('')} />
       {loading && <LoadingBar percent={loading.percent} />}
       {error && (
@@ -493,6 +517,7 @@ export function ViewerPage() {
           <PinsTab
             pins={pins}
             selected={selectedPin}
+            onTour={startTour}
             onGo={goToPin}
             onEdit={editPin}
             onDelete={deletePin}

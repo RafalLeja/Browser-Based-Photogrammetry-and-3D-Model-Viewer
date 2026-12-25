@@ -279,6 +279,7 @@ test('help opens, lists the keys and closes with Esc', async ({ page }) => {
   await expect(help).toBeVisible();
   await expect(help.getByRole('heading', { name: 'Controls' })).toBeVisible();
   await expect(help.getByRole('row', { name: /Distance/ })).toContainText('D');
+  await expect(help.getByRole('row', { name: /end the tour/ })).toContainText('Esc');
   // Keys go to the dialog while it is open: Esc closes it and leaves the tool alone.
   await page.keyboard.press('Escape');
   await expect(help).toBeHidden();

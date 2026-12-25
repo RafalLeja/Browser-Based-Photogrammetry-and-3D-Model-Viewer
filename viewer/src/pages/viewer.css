@@ -112,6 +112,34 @@
   box-shadow: none;
 }
 
+/* Guided tour, under the model chip: beside the pin in the middle of the view, clear of the panel. */
+.vp-tour {
+  position: absolute;
+  top: 92px;
+  left: 16px;
+  width: 320px;
+  max-height: calc(100% - 176px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+
+.vp-tour-text {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.vp-tour h2 {
+  font-size: 17px;
+}
+
+.vp-tour .vp-icon-btn {
+  margin-left: auto;
+}
+
 /* Notices and the drop message sit above the dock. */
 .vp-notice {
   position: absolute;
@@ -452,7 +480,7 @@ label.vp-field,
   resize: vertical;
 }
 
-.vp :is(select, input, textarea, button):disabled {
+.vp :is(select, input, textarea, button):is(:disabled, [aria-disabled='true']) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -767,6 +795,15 @@ label.vp-field,
 
   .vp-hint {
     top: 60px;
+  }
+
+  /* Above the pin, which is in the middle of the view. */
+  .vp-tour {
+    top: 60px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: max(150px, calc(50% - 92px));
   }
 
   /* The sheet is below, so the messages keep the whole width. */
