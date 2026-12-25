@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import * as THREE from 'three/webgpu';
+import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 
 import { countTriangles, disposeModel, measureModel, orientUp, plyObject, prepareModel } from '../src/model.ts';
 
@@ -75,6 +76,11 @@ test('plyObject turns a PLY without faces into a point cloud', () => {
   const object = plyObject(plyGeometry({ faces: false }));
   assert.ok(object instanceof THREE.Points);
   assert.equal((object.material as THREE.PointsMaterial).vertexColors, true);
+});
+
+test('plyObject refuses a file without points: PLYLoader reads a web page as an empty PLY', () => {
+  const page = new TextEncoder().encode('<!doctype html>\n<html></html>\n');
+  assert.throws(() => plyObject(new PLYLoader().parse(page.buffer)), /no points/);
 });
 
 test('plyObject uses vertex colours only when the file has them', () => {

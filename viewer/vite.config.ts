@@ -15,7 +15,7 @@ function missingAssetsAre404(): Plugin {
       return () => {
         server.middlewares.use((req, res, next) => {
           const path = (req.originalUrl ?? '').split('?')[0];
-          if (!/\.(glb|gltf|bin|hdr)$/i.test(path)) return next();
+          if (!/\.(glb|gltf|bin|ply|hdr)$/i.test(path)) return next();
           res.statusCode = 404;
           res.end();
         });

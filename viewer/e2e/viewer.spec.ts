@@ -71,6 +71,23 @@ test('a missing file shows the error card and recovers', async ({ page }) => {
   await expect(chip(page)).toContainText('triangles', { timeout: 30_000 });
 });
 
+test('a web page sent in place of a scan is an error, and the model on screen stays', async ({ page }) => {
+  await serveFixtures(page);
+  // Hosts of single-page sites answer a missing file with their start page and status 200.
+  await page.route('**/lost.ply', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html>\n<html></html>\n' }));
+  await openViewer(page, '', [BOX_FROM_API, { id: 'lost', title: 'Lost', modelUrl: '/e2e-fixtures/lost.ply' }]);
+  await expect(chip(page)).toContainText('12 triangles');
+  await page.getByLabel('Model', { exact: true }).selectOption('lost');
+  await expect(page.getByRole('alert')).toContainText('no points');
+  await expect(chip(page)).toContainText('12 triangles');
+});
+
+test('the dev server answers 404 for a missing file of every kind the viewer opens', async ({ request }) => {
+  for (const file of ['models/none.glb', 'models/none.gltf', 'models/none.ply', 'hdr/none.hdr']) {
+    expect((await request.get(`/${file}`)).status(), file).toBe(404);
+  }
+});
+
 test('an unknown model id says so', async ({ page }) => {
   await openViewer(page, 'model=nope');
   await expect(page.getByRole('status').filter({ hasText: 'No model called' })).toHaveText(
