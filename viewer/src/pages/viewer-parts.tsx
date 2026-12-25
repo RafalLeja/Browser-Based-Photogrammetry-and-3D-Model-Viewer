@@ -1,11 +1,12 @@
 // The pieces of the viewer page that only show state and report clicks. The page owns the state.
 import { useEffect, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import type { LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
+import type { CameraView, LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
 import {
   AngleIcon, CloseIcon, DistanceIcon, FullscreenIcon, HeightIcon, HelpIcon, MoveIcon, PanelIcon, PinIcon, ResetIcon,
   TrashIcon, TurnIcon,
 } from './viewer-icons';
+import { ENVIRONMENT_NAMES, SCENE_MAX, type EnvironmentName, type SceneSettings } from './viewer-link';
 import { resultText, type Result, type Shortcut, type Tool } from './viewer-text';
 
 /** A model the page can open: from the samples, the backend, or a dropped file. */
@@ -16,6 +17,8 @@ export interface Entry {
   options?: LoadOptions;
   /** A dropped file; it gets a fresh object URL on every load, so Try again works. */
   file?: File;
+  /** Where a link wants the camera; without it the model opens in its default view. */
+  view?: CameraView;
 }
 
 export type Tab = 'scene' | 'measure' | 'pins';
@@ -194,6 +197,20 @@ export function ModelPicker({ ref, current, uploads, samples, onPick }: ModelPic
   );
 }
 
+/** `dropped`: a file from this computer is on screen, which nobody else could open. */
+export function CopyLink({ dropped, disabled, onCopy }: { dropped: boolean; disabled: boolean; onCopy: () => void }) {
+  return (
+    <div className="vp-field">
+      <button type="button" className="vp-btn" disabled={disabled} aria-describedby="vp-link-note" onClick={onCopy}>
+        Copy link to this view
+      </button>
+      <p id="vp-link-note" className="vp-note">
+        {dropped ? 'A dropped file is only on this computer, so it has no link.' : 'It opens this model with the same view and light.'}
+      </p>
+    </div>
+  );
+}
+
 const TABS: [Tab, string][] = [
   ['scene', 'Scene'],
   ['measure', 'Measure'],
@@ -292,21 +309,6 @@ export function HelpDialog({ ref }: { ref: Ref<HTMLDialogElement> }) {
   );
 }
 
-export const ENVIRONMENT_NAMES = ['Studio HDR', 'Studio', 'Outdoor', 'Room', 'None'] as const;
-export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
-
-/** What the Scene tab sets; the page passes each change on to the viewer. */
-export interface SceneSettings {
-  environment: EnvironmentName;
-  showBackground: boolean;
-  environmentStrength: number;
-  exposure: number;
-  toneMapping: ToneMappingName;
-  keyLight: number;
-  keyLightColor: string;
-  groundShadow: number;
-}
-
 const TONE_MAPPINGS: [ToneMappingName, string][] = [
   ['neutral', 'Neutral'],
   ['aces', 'ACES filmic'],
@@ -334,12 +336,12 @@ function Range({ id, label, max, value, onChange }: RangeProps) {
   );
 }
 
-export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
+export function SceneTab({ model, settings, onChange }: { model: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
   // Only the HDR environment is a picture; the others are lighting without a backdrop.
   const hasBackground = settings.environment === 'Studio HDR';
   return (
     <div className="vp-stack">
-      {picker}
+      {model}
       <div className="vp-field">
         <label htmlFor="vp-environment">Environment</label>
         <select id="vp-environment" value={settings.environment} onChange={(event) => onChange({ environment: event.target.value as EnvironmentName })}>
@@ -358,20 +360,20 @@ export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; se
         <label htmlFor="vp-background">Show background</label>
         {!hasBackground && <p id="vp-background-note" className="vp-note">Only Studio HDR has a background picture.</p>}
       </div>
-      <Range id="vp-environment-strength" label="Environment strength" max={3} value={settings.environmentStrength} onChange={(environmentStrength) => onChange({ environmentStrength })} />
-      <Range id="vp-exposure" label="Exposure" max={3} value={settings.exposure} onChange={(exposure) => onChange({ exposure })} />
+      <Range id="vp-environment-strength" label="Environment strength" max={SCENE_MAX.environmentStrength} value={settings.environmentStrength} onChange={(environmentStrength) => onChange({ environmentStrength })} />
+      <Range id="vp-exposure" label="Exposure" max={SCENE_MAX.exposure} value={settings.exposure} onChange={(exposure) => onChange({ exposure })} />
       <div className="vp-field">
         <label htmlFor="vp-tone">Tone mapping</label>
         <select id="vp-tone" value={settings.toneMapping} onChange={(event) => onChange({ toneMapping: event.target.value as ToneMappingName })}>
           {TONE_MAPPINGS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
-      <Range id="vp-key" label="Key light strength" max={5} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
+      <Range id="vp-key" label="Key light strength" max={SCENE_MAX.keyLight} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
       <div className="vp-field vp-field--inline">
         <label htmlFor="vp-key-color">Key light colour</label>
         <input id="vp-key-color" type="color" value={settings.keyLightColor} onChange={(event) => onChange({ keyLightColor: event.target.value })} />
       </div>
-      <Range id="vp-shadow" label="Ground shadow" max={1} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
+      <Range id="vp-shadow" label="Ground shadow" max={SCENE_MAX.groundShadow} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
     </div>
   );
 }

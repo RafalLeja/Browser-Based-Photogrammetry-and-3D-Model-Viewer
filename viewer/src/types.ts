@@ -111,6 +111,16 @@ export interface ScreenPoint {
   visible: boolean;
 }
 
+/** Where the camera is and what it looks at, for coming back later or for a link. */
+export interface CameraView {
+  /** The camera, in the file's own coordinates, like pins. */
+  position: Vec3;
+  /** The point in the middle of the picture, in the same coordinates. */
+  target: Vec3;
+  /** Width ÷ height of the canvas the view was taken on. */
+  aspect: number;
+}
+
 export interface Pin {
   /** Backend annotation id. */
   id: string;
@@ -179,6 +189,13 @@ export interface Viewer {
   load(url: string, options?: LoadOptions): Promise<ModelInfo>;
   /** Move the camera back to the default view of the current model. */
   resetView(): void;
+  /** The camera as it is now, to save or to share. Null before the first load(). */
+  getView(): CameraView | null;
+  /**
+   * Put the camera in a view from getView(), at once. On a canvas of another shape it steps back
+   * or comes closer, so the same part of the model fits. Does nothing before the first load().
+   */
+  setView(view: CameraView): void;
   /**
    * Slowly turn the camera around the point it looks at. It pauses while the user drags, and
    * swings back the other way where the model is in the way.

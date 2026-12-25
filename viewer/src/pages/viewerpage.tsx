@@ -4,9 +4,10 @@ import { useSearchParams } from 'react-router-dom';
 import { createViewer, parseLength, scaleFromKnownLength } from '../index';
 import type { EnvironmentOptions, LengthUnit, ModelInfo, Pin, RendererBackend, Units, Vec3, Viewer } from '../index';
 import { MODELS, MODELS_LIST } from '../data/models';
+import { linkParams, sceneFrom, viewFrom, type EnvironmentName, type SceneSettings } from './viewer-link';
 import {
-  Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab, pinTitle,
-  type EnvironmentName, type Entry, type PinItem, type SceneSettings, type Tab,
+  CopyLink, Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab,
+  pinTitle, type Entry, type PinItem, type Tab,
 } from './viewer-parts';
 import { countText, hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
 import './viewer.css';
@@ -20,18 +21,6 @@ const ENVIRONMENTS: Record<EnvironmentName, EnvironmentOptions> = {
   Outdoor: { preset: 'outdoor' },
   Room: { preset: 'room' },
   None: { preset: 'none' },
-};
-
-/** The viewer's own starting values, so the controls show what is on screen. */
-const FIRST_SCENE: SceneSettings = {
-  environment: 'Studio HDR',
-  showBackground: false,
-  environmentStrength: 1,
-  exposure: 1,
-  toneMapping: 'neutral',
-  keyLight: 1,
-  keyLightColor: '#ffffff',
-  groundShadow: 0.5,
 };
 
 /** COLMAP keeps the first photo's camera frame, where +Y points down. */
@@ -105,7 +94,7 @@ export function ViewerPage() {
   const [panelOpen, setPanelOpen] = useState(() => !window.matchMedia(PHONE).matches);
   const [tab, setTab] = useState<Tab>('scene');
   const [dragging, setDragging] = useState(false);
-  const [scene, setScene] = useState(FIRST_SCENE);
+  const [scene, setScene] = useState(() => sceneFrom(searchParams)); // A link brings its own light.
   const [results, setResults] = useState<Result[]>([]); // Newest first.
   const [knownMetres, setKnownMetres] = useState<number | null>(null); // The real length the scale came from.
   const [realLength, setRealLength] = useState('');
@@ -127,6 +116,7 @@ export function ViewerPage() {
       .then(() => {
         setCurrent(entry);
         setOpening(null);
+        if (entry.view) viewer.setView(entry.view);
       })
       // Failures arrive through the "error" event; a load replaced by a newer one shows nothing.
       .catch(() => {})
@@ -226,7 +216,8 @@ export function ViewerPage() {
       const isRequested = (model: Entry) => model.id === requested;
       // The samples do not wait for the backend.
       const found = Object.values(MODELS).find(isRequested) ?? (await fromApi).find(isRequested);
-      const entry = found ?? (await fromApi)[0] ?? MODELS_LIST[0];
+      // The view in the address belongs to the model it names.
+      const entry = found ? { ...found, view: viewFrom(searchParams) } : ((await fromApi)[0] ?? MODELS_LIST[0]);
       if (disposed) return;
       viewerRef.current = created;
       // The end-to-end tests drive the viewer through this handle: dev server or ?e2e only.
@@ -340,6 +331,7 @@ export function ViewerPage() {
     if (!entry) return;
     setSearchParams((params) => {
       params.set('model', id);
+      params.delete('camera'); // The view in a link belongs to the model it was made for.
       return params;
     }, { replace: true });
     open(entry);
@@ -360,6 +352,21 @@ export function ViewerPage() {
     const next = { ...scene, ...change };
     setScene(next);
     applyScene(viewer, next, change.environment && ENVIRONMENTS[change.environment]).catch(() => {}); // Shown through the "error" event.
+  }
+
+  async function copyLink() {
+    const view = viewerRef.current?.getView();
+    if (!view || !current?.id) return;
+    const params = linkParams(current.id, view, scene);
+    setNotice(''); // So a second "Link copied." is news again, on screen and for screen readers.
+    try {
+      await navigator.clipboard.writeText(`${location.origin}${location.pathname}?${params}`);
+      setNotice('Link copied.');
+    } catch {
+      // Refused, or not offered at all: browsers have no clipboard for pages on plain http.
+      setSearchParams(params, { replace: true });
+      setNotice('This browser does not let the page copy. The link is in the address bar.');
+    }
   }
 
   function changeUnit(unit: LengthUnit) {
@@ -458,7 +465,12 @@ export function ViewerPage() {
         onTab={setTab}
         scene={
           <SceneTab
-            picker={<ModelPicker ref={pickerRef} current={opening ?? current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />}
+            model={
+              <>
+                <ModelPicker ref={pickerRef} current={opening ?? current} uploads={uploads} samples={MODELS_LIST} onPick={pick} />
+                <CopyLink dropped={current?.file !== undefined} disabled={!current?.id} onCopy={copyLink} />
+              </>
+            }
             settings={scene}
             onChange={changeScene}
           />

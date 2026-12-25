@@ -1,7 +1,7 @@
 // The 3D behaviour of the viewer engine, checked against a box of known size:
 // 1 m wide (x), 0.5 m high (y, standing on y = 0) and 0.25 m deep (z).
 import { expect, test, type Page } from '@playwright/test';
-import type { Vec3 } from '../src/types.ts';
+import type { CameraView, Vec3 } from '../src/types.ts';
 import {
   camera, canvasBox, centerOf, drag, inside, loadFixture, meanColor, openViewer, patchAt,
   serveFixtures, settle, toScreen, type WithCamera,
@@ -9,6 +9,8 @@ import {
 
 /** Auto-turn takes half a minute per turn; the tests speed it up through the private controls. */
 type WithControls = { controls: { autoRotateSpeed: number } };
+/** The tree that makes clicks on a big scan fast. Building it stops the page, so it must wait for the first use. */
+type WithTree = { modelRoot: { traverse(visit: (part: { geometry?: { boundsTree?: object } }) => void): void } };
 
 const CORNERS: Vec3[] = [-0.5, 0.5].flatMap((x) => [0, 0.5].flatMap((y) => [-0.125, 0.125].map((z): Vec3 => [x, y, z])));
 const BOX_MIN: Vec3 = [-0.5, 0, -0.125];
@@ -296,6 +298,23 @@ test('a model loaded during a glide starts in the default view', async ({ page }
   expect(apart(await camera(page), fresh)).toBeLessThan(1e-3);
 });
 
+test('opening a model does not build its search tree, wherever the camera was', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'slot.glb');
+  // In the gap between the walls: the next model appears around the camera.
+  await setView(page, { position: [0, 0.25, 0.4], target: [0, 0.25, 0], aspect: 1 });
+  const built = await page.evaluate(async () => {
+    await window.__viewer.load('/e2e-fixtures/box.glb');
+    let found = false;
+    (window.__viewer as unknown as WithTree).modelRoot.traverse((part) => {
+      found ||= part.geometry?.boundsTree !== undefined;
+    });
+    return found;
+  });
+  expect(built).toBe(false);
+});
+
 test('auto-turn close to the model swings back instead of sticking to it', async ({ page }) => {
   await openBox(page);
   await page.evaluate((pin) => {
@@ -348,6 +367,142 @@ test('loading a model cancels a flight to a pin', async ({ page }) => {
   await settle(page);
   const after = await camera(page);
   after.forEach((value, i) => expect(value, `camera ${after} vs a fresh load's ${fresh}`).toBeCloseTo(fresh[i], 3));
+});
+
+const getView = (page: Page) => page.evaluate(() => window.__viewer.getView());
+const setView = (page: Page, view: CameraView) => page.evaluate((v) => window.__viewer.setView(v), view);
+
+/** Resizes the window and waits until the canvas has followed. */
+async function resize(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await expect.poll(async () => (await getView(page))?.aspect).toBeCloseTo(await page.evaluate(() => {
+    const stage = document.querySelector('.vp-stage')!;
+    return stage.clientWidth / stage.clientHeight;
+  }), 3);
+}
+
+test('there is no view to save before the first model', async ({ page }) => {
+  await serveFixtures(page, 1500);
+  await openViewer(page, '', [{ id: 'box', title: 'Box', modelUrl: '/e2e-fixtures/box.glb' }]);
+  expect(await getView(page)).toBeNull();
+  // Nothing to look at yet, so this does nothing; the model still opens in its default view.
+  await setView(page, { position: [9, 9, 9], target: [0, 0, 0], aspect: 1 });
+  await expect(page.getByTestId('model-chip')).toContainText('12 triangles');
+  expect(apart((await getView(page))!.target, [0, 0.25, 0])).toBeLessThan(1e-6);
+});
+
+test('a saved view comes back to the pixel, also during a glide', async ({ page }) => {
+  await openBox(page);
+  const box = await canvasBox(page);
+  await drag(page, centerOf(box), 180, 60);
+  await drag(page, centerOf(box), 60, 40, 'right');
+  await page.mouse.move(centerOf(box).x + 80, centerOf(box).y - 40);
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -300);
+  await settle(page);
+  const view = (await getView(page))!;
+  const before = await Promise.all(CORNERS.map((corner) => toScreen(page, corner)));
+
+  await page.evaluate(() => window.__viewer.resetView());
+  await drag(page, centerOf(box), -300, 0);
+  await setView(page, view);
+  await settle(page);
+  const after = await Promise.all(CORNERS.map((corner) => toScreen(page, corner)));
+  after.forEach((corner, i) => expect(gap(corner, before[i]), `corner ${CORNERS[i]}`).toBeLessThan(0.5));
+});
+
+test('a view is kept in the coordinates of the file, not of the screen', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  // This scan's up is -y, so a camera above it has a negative y in the file.
+  await loadFixture(page, 'pyramid.ply', { up: [0, -1, 0], unitScale: 1 });
+  expect((await camera(page))[1]).toBeGreaterThan(0.5);
+  const view = (await getView(page))!;
+  expect(view.position[1]).toBeLessThan(-0.5);
+  expect(apart(view.target, [0, -0.5, 0])).toBeLessThan(1e-5);
+  const before = await camera(page);
+  await page.evaluate(() => window.__viewer.resetView());
+  await setView(page, view);
+  expect(apart(await camera(page), before)).toBeLessThan(1e-4);
+});
+
+test('a view from a wide screen fits a tall one, and the other way round', async ({ page }) => {
+  await openBox(page);
+  // Two corners near the left and right edge of the middle square of a wide canvas.
+  const ends: Vec3[] = [[-0.5, 0.25, 0], [0.5, 0.25, 0]];
+  const wide: CameraView = { position: [0, 0.25, 1.4], target: [0, 0.25, 0], aspect: 16 / 9 };
+  await setView(page, wide);
+  await settle(page);
+  const start = await camera(page);
+  const shown = (await getView(page))!;
+
+  await resize(page, 390, 844);
+  await setView(page, shown);
+  await settle(page);
+  const canvas = await canvasBox(page);
+  for (const end of ends) expect(inside(await toScreen(page, end), canvas), `${end} on the tall screen`).toBe(true);
+  expect(apart(await camera(page), start), 'the camera stepped back').toBeGreaterThan(0.5);
+  const tall = (await getView(page))!;
+
+  // Back on the wide screen, the view saved on the tall one is the first view again.
+  await resize(page, 1280, 720);
+  await setView(page, tall);
+  await settle(page);
+  expect(apart(await camera(page), start)).toBeLessThan(1e-3);
+});
+
+test('stepping back for a tall screen does not go through a wall', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'slot.glb');
+  // In the gap between two walls, looking at the right one: the left one is close behind.
+  await setView(page, { position: [-0.06, 0.3, 0], target: [0.1, 0.3, 0], aspect: 16 / 9 });
+  await settle(page);
+  expect(apart(await camera(page), [-0.06, 0.3, 0])).toBeLessThan(1e-3);
+});
+
+test('a saved view stays when the canvas changes size', async ({ page }) => {
+  await openBox(page);
+  const view: CameraView = { position: [0.4, 0.6, 1.2], target: [0.1, 0.3, 0], aspect: 16 / 9 };
+  await setView(page, view);
+  const before = await camera(page);
+  await resize(page, 1100, 700);
+  await settle(page);
+  expect(apart(await camera(page), before)).toBeLessThan(1e-3);
+});
+
+test('every pin placed on the helmet is in plain sight after going to it', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.emulateMedia({ reducedMotion: 'reduce' }); // No flights, so no waiting for them.
+  await openViewer(page, 'model=DamagedHelmet');
+  await expect(page.getByTestId('model-chip')).toContainText('15,452 triangles', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  const { target, aspect } = (await getView(page))!;
+  const c = centerOf(await canvasBox(page));
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const up = [0.8, -0.4, 1.6][i % 3];
+    await setView(page, { position: [target[0] + 3 * Math.sin(angle), target[1] + up, target[2] + 3 * Math.cos(angle)], target, aspect });
+    await settle(page); // The pins placed so far move with the model, out of the way of the clicks.
+    for (const [x, y] of [[0, 0], [-90, -60], [80, 70], [-60, 90]]) await page.mouse.click(c.x + x, c.y + y);
+  }
+  const ids = await page.locator('.vw-pin').evaluateAll((pins) => pins.map((pin) => (pin as HTMLElement).dataset.id!));
+  expect(ids.length).toBeGreaterThan(20);
+  const hidden = await page.evaluate(async (all) => {
+    const found: string[] = [];
+    for (const id of all) {
+      window.__viewer.focusPin(id);
+      // Pins check what hides them in the first frame after 100 ms; frames can be slow, so count them.
+      const start = performance.now();
+      for (let frames = 0; frames < 2; ) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (performance.now() - start > 100) frames++;
+      }
+      if (document.querySelector(`.vw-pin[data-id="${id}"]`)!.hasAttribute('data-occluded')) found.push(id);
+    }
+    return found;
+  }, ids);
+  expect(hidden, `of ${ids.length} pins`).toEqual([]);
 });
 
 test('studio and outdoor light the model differently from the room', async ({ page }) => {
