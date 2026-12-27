@@ -136,14 +136,14 @@ export function halfCylinderGlb(r = 0.5, length = 1, segments = 128): Buffer {
   return meshGlb(positions, normals, indices, [0.7, 0.7, 0.7, 1]);
 }
 
-/** A pyramid with its tip at y = -1, as COLMAP writes scans: their up is -y. */
+/** A pyramid with its tip at y = -1, as COLMAP writes scans: their up is -y, and faces look outwards. */
 export function pyramidPly(): string {
   return [
     'ply', 'format ascii 1.0',
     'element vertex 5', 'property float x', 'property float y', 'property float z',
     'element face 6', 'property list uchar int vertex_indices', 'end_header',
     '0 -1 0', '-0.5 0 -0.5', '0.5 0 -0.5', '0.5 0 0.5', '-0.5 0 0.5',
-    '3 0 2 1', '3 0 3 2', '3 0 4 3', '3 0 1 4', '3 1 2 3', '3 1 3 4',
+    '3 0 1 2', '3 0 2 3', '3 0 3 4', '3 0 4 1', '3 1 3 2', '3 1 4 3',
   ].join('\n') + '\n';
 }
 

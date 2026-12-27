@@ -1,4 +1,4 @@
-// One of the files that import three (with model.ts, shadow.ts, collision.ts and
+// One of the files that import three (with model.ts, shadow.ts, collision.ts, section.ts and
 // environments.ts). The frontend talks only to the public API in types.ts, so it never depends
 // on Three.js types.
 import * as THREE from 'three/webgpu';
@@ -18,6 +18,7 @@ import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLe
 import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
 import { Overlay, type MeasureView } from './overlay';
 import { PinLayer, flightPoint, viewDirections, type PinView } from './pins';
+import { fillCut, firstVisible, sectionPlane } from './section';
 import { ContactShadow } from './shadow';
 import { surfacePath } from './surface';
 import type {
@@ -31,6 +32,7 @@ import type {
   Pin,
   RendererBackend,
   ScreenPoint,
+  Section,
   ToneMappingName,
   Units,
   Unsubscribe,
@@ -118,8 +120,8 @@ class ViewerImpl implements Viewer {
   private readonly timer = new THREE.Timer();
   private readonly keyLight = new THREE.DirectionalLight('#ffffff', 1);
   private readonly keyLightDirection = new THREE.Vector3(1, 2, 1.5).normalize();
-  /** Holds the current glTF scene, so replacing a model never touches lights or camera. */
-  private readonly modelRoot = new THREE.Group();
+  /** Holds the current glTF scene, so replacing a model never touches lights or camera. Cuts it for a cross-section. */
+  private readonly modelRoot = new THREE.ClippingGroup();
   private readonly shadow = new ContactShadow();
   private readonly pins = new Map<string, Pin>();
   /** Texture sharpness at flat viewing angles: 8 looks sharp and stays cheap on any GPU. */
@@ -128,6 +130,10 @@ class ViewerImpl implements Viewer {
   private lightDistance = DEFAULT_LIGHT_DISTANCE;
   /** Bounding sphere of the current model; null until the first load(). */
   private modelSphere: THREE.Sphere | null = null;
+  private modelBox = new THREE.Box3();
+  private section: Section | null = null;
+  /** The plane of the section through the current model. Its normal points to the part that stays. */
+  private cut: THREE.Plane | null = null;
   /** Set by the user's first drag or wheel turn; from then on a resize keeps their view. */
   private userMovedCamera = false;
   /** PMREM result we own: it lights the model through scene.environment. */
@@ -390,8 +396,11 @@ class ViewerImpl implements Viewer {
     // An empty model reports radius -1. Falling back to 1 keeps the camera maths valid.
     const radius = sphere.radius > 0 ? sphere.radius : 1;
 
-    // Baked once here: the model never moves, so the shadow never needs redrawing per frame.
-    this.shadow.update(this.renderer, this.scene, this.modelRoot, box);
+    this.modelBox = box;
+    // With one plane this only means that it cuts per pixel. WebGL on Windows cuts points no other
+    // way, and on a surface it would leave a jagged edge.
+    this.modelRoot.clipIntersection = points > 0;
+    this.cutModel();
 
     this.modelSphere = new THREE.Sphere(center, radius);
     this.placeCamera(DEFAULT_VIEW_DIRECTION);
@@ -430,6 +439,21 @@ class ViewerImpl implements Viewer {
     const fitted = position.clone().sub(target).multiplyScalar(step).add(target);
     this.jumpTo(this.entersModel(position, fitted) ? position : fitted, target);
     this.userMovedCamera = true; // A resize keeps this view.
+  }
+
+  setSection(section: Section | null): void {
+    const { axis, position, flip = false } = section ?? {};
+    const last = this.section;
+    if (axis === last?.axis && position === last?.position && flip === (last?.flip ?? false)) return;
+    const eye = this.camera.position;
+    const wasCutAway = this.isCutAway(eye);
+    this.section = section && { ...section };
+    this.cutModel();
+    this.flight = null; // Its way was clear with the cut as it was.
+    // A cut that passes the camera, or closes, can leave it inside the model. Then it steps back.
+    if (!wasCutAway || this.isCutAway(eye)) return;
+    const back = eye.clone().sub(this.controls.target).normalize();
+    if (this.entersModel(eye.clone().addScaledVector(back, this.controls.maxDistance), eye)) this.placeCamera(back);
   }
 
   setAutoRotate(on: boolean): void {
@@ -712,9 +736,9 @@ class ViewerImpl implements Viewer {
   /**
    * The surface point under the pointer, in world space, or null beside the model. `normal` is
    * surface normal there (smoothed over the vertices, which scan noise tilts less than one face)
-   * turned towards the camera, or null on a point cloud.
+   * turned towards the camera, or null on a point cloud and on the face of a cut.
    */
-  private pick(event: PointerEvent): { point: THREE.Vector3; normal: THREE.Vector3 | null } | null {
+  private pick(event: PointerEvent): { point: THREE.Vector3; normal: THREE.Vector3 | null; onCut: boolean } | null {
     this.ensureBvh();
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.set(
@@ -724,13 +748,15 @@ class ViewerImpl implements Viewer {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     // Point clouds are drawn 1 px wide, so a click counts within 0.5% of the model's size.
     this.raycaster.params.Points.threshold = (this.modelSphere?.radius ?? 1) * 0.005;
-    const hit = this.raycaster.intersectObject(this.modelRoot, true)[0];
-    if (!hit) return null;
+    const seen = firstVisible(this.raycaster, [this.modelRoot], this.cut);
+    if (!seen) return null;
+    const { point, hit } = seen;
+    if (!hit) return { point, normal: null, onCut: true };
     const local = hit.normal ?? hit.face?.normal;
     const normal = local ? local.clone().transformDirection(hit.object.matrixWorld) : null;
     // A double-sided scan can be hit on its inner face; the tape lies on the side we look at.
     if (normal && normal.dot(this.raycaster.ray.direction) > 0) normal.negate();
-    return { point: hit.point, normal };
+    return { point, normal, onCut: false };
   }
 
   private addMeasurePoint(event: PointerEvent): void {
@@ -826,7 +852,23 @@ class ViewerImpl implements Viewer {
       return false;
     }
     this.ensureBvh();
-    return crossesSurface(this.modelRoot, from, to, margin, this.raycaster);
+    return crossesSurface(this.modelRoot, from, to, margin, this.raycaster, this.cut);
+  }
+
+  /** Cuts the model on screen as the section says, or shows all of it, and draws its shadow. */
+  private cutModel(): void {
+    this.cut = this.section && !this.modelBox.isEmpty() ? sectionPlane(this.modelBox, this.section) : null;
+    this.modelRoot.enabled = this.cut !== null;
+    this.modelRoot.clippingPlanes = this.cut ? [this.cut] : [];
+    fillCut(this.modelRoot, this.cut !== null);
+    // Baked only here: the model never moves, so the shadow never needs redrawing per frame.
+    this.shadow.update(this.renderer, this.scene, this.modelRoot, this.modelBox);
+    this.lastOcclusion = 0; // Check the pins on the next frame.
+  }
+
+  /** True for a point in the part of the model that the section takes away. */
+  private isCutAway(point: THREE.Vector3): boolean {
+    return this.cut !== null && this.cut.distanceToPoint(point) < 0;
   }
 
   /** A crosshair while a click sets a point or a pin, the grab hand otherwise. */
@@ -851,7 +893,9 @@ class ViewerImpl implements Viewer {
   private placePin(event: PointerEvent): void {
     const hit = this.pick(event);
     const model = this.modelRoot.children[0];
-    if (!hit || !model) return; // A click beside the model places nothing.
+    // A click beside the model places nothing. On the face of a cut a pin would end up inside the
+    // model once the cut is gone.
+    if (!hit || !model || hit.onCut) return;
     // A point cloud has no surface normal, so its pins face the camera.
     const normal = hit.normal ?? this.raycaster.ray.direction.clone().negate();
     // In the file's own coordinates, so a pin saved today still fits the model after any up.
@@ -926,7 +970,7 @@ class ViewerImpl implements Viewer {
     const views: PinView[] = [];
     for (const pin of this.pins.values()) {
       const world = model.localToWorld(new THREE.Vector3(...pin.position));
-      if (checkOcclusion && this.isHidden(world, this.camera.position)) this.occluded.add(pin.id);
+      if (checkOcclusion && (this.isCutAway(world) || this.isHidden(world, this.camera.position))) this.occluded.add(pin.id);
       const ndc = world.clone().project(this.camera);
       views.push({
         id: pin.id,
@@ -944,7 +988,7 @@ class ViewerImpl implements Viewer {
     this.ensureBvh();
     const clearance = (this.modelSphere?.radius ?? 1) * PIN_CLEARANCE;
     const inFront = eye.clone().sub(pin).setLength(clearance).add(pin);
-    return crossesSurface(this.modelRoot, eye, inFront, 0, this.raycaster);
+    return crossesSurface(this.modelRoot, eye, inFront, 0, this.raycaster, this.cut);
   }
 
   /** Reports a failure to listeners and returns the Error the caller should reject with. */

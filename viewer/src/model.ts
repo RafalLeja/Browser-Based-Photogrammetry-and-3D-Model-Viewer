@@ -13,11 +13,11 @@ function isDrawable(object: THREE.Object3D): object is Drawable {
   return 'geometry' in object && 'material' in object;
 }
 
-function isMesh(object: THREE.Object3D): object is THREE.Mesh {
+export function isMesh(object: THREE.Object3D): object is THREE.Mesh {
   return (object as THREE.Mesh).isMesh === true;
 }
 
-function materialsOf(object: Drawable): THREE.Material[] {
+export function materialsOf(object: Drawable): THREE.Material[] {
   return Array.isArray(object.material) ? object.material : [object.material];
 }
 

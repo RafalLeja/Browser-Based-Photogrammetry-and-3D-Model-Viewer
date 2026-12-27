@@ -121,6 +121,16 @@ export interface CameraView {
   aspect: number;
 }
 
+/** A straight cut through the model that shows its inside. */
+export interface Section {
+  /** The direction the cut runs across, on the upright model: 'y' is its height. */
+  axis: 'x' | 'y' | 'z';
+  /** Where the cut is, from 0 (the low end of the model along the axis) to 1 (its high end). */
+  position: number;
+  /** Keep the part above `position` instead of the part below it. Default false. */
+  flip?: boolean;
+}
+
 export interface Pin {
   /** Backend annotation id. */
   id: string;
@@ -148,7 +158,7 @@ export interface ViewerEvents {
   /**
    * A finished ruler line: points in the file's own coordinates, lengths in model units.
    * `surfaceDistance` follows the surface between the points, like a tape measure laid on it;
-   * null on a point cloud, which has no surface to lay it on.
+   * null on a point cloud and from the face of a cross-section, which have no surface to lay it on.
    */
   measure: { start: Vec3; end: Vec3; distance: number; surfaceDistance: number | null };
   /**
@@ -201,6 +211,11 @@ export interface Viewer {
    * swings back the other way where the model is in the way.
    */
   setAutoRotate(on: boolean): void;
+  /**
+   * Cut the model open with a plane, or show all of it again with null. Clicks, pins, the camera
+   * and the shadow then keep to the part that is left. The cut stays on when a model is loaded.
+   */
+  setSection(section: Section | null): void;
   /** Partial update: only the given fields change. */
   setLighting(update: LightingUpdate): void;
   /** Change image-based lighting / background. Resolves when the new environment is active. */

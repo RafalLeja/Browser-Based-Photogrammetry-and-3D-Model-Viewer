@@ -38,6 +38,10 @@ export class ContactShadow {
     color: 0x000000,
     transparent: true,
     depthWrite: false,
+    // A little behind anything at the same height: a cut model shows the inner side of its floor there.
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
 
   // Uniforms are values the shaders read. Changing `.value` needs no shader rebuild.
