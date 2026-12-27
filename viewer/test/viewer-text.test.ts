@@ -15,6 +15,9 @@ test('the hint says what to click next, and nothing for Move', () => {
   assert.equal(hintFor('height', 0), 'Height: click the low or the high point. Esc cancels.');
   assert.equal(hintFor('height', 1), 'Height: click the other point. Esc cancels.');
   assert.equal(hintFor('pin', 0), 'Pin: click the model to place a pin. Esc stops.');
+  // Measuring works on the face of a cross-section, a pin does not.
+  assert.equal(hintFor('pin', 0, true), 'Pin: click the surface, not the cut face. Esc stops.');
+  assert.equal(hintFor('distance', 0, true), 'Distance: click the first point. Esc cancels.');
 });
 
 test('a result reads as one line, with the surface length only where it is longer', () => {

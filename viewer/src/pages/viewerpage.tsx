@@ -49,8 +49,9 @@ async function fetchUploads(): Promise<Entry[]> {
   }
 }
 
-/** Gives the viewer the light set in the Scene tab. `environment` only when it changed: it can take a download. */
+/** Gives the viewer what is set in the Scene tab. `environment` only when it changed: it can take a download. */
 function applyScene(viewer: Viewer, scene: SceneSettings, environment: EnvironmentOptions = {}): Promise<void> {
+  viewer.setSection(scene.section === 'none' ? null : { axis: scene.section, position: scene.sectionPosition, flip: scene.sectionFlip });
   viewer.setLighting({
     exposure: scene.exposure,
     toneMapping: scene.toneMapping,
@@ -463,7 +464,7 @@ export function ViewerPage() {
         size={info && (units.scale !== null ? sizeText(info.size, units) : 'Size not set')}
         backend={backend}
       />
-      <p className="vp-hint vp-glass" data-testid="hint" aria-live="polite">{hintFor(tool, clicks)}</p>
+      <p className="vp-hint vp-glass" data-testid="hint" aria-live="polite">{hintFor(tool, clicks, scene.section !== 'none')}</p>
       {stop >= 0 && <TourCard pins={pins} stop={stop} onGo={goToPin} onEnd={endTour} />}
       <Notice text={notice} onDismiss={() => setNotice('')} />
       {loading && <LoadingBar percent={loading.percent} />}

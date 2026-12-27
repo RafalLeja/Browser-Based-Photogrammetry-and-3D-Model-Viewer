@@ -1,5 +1,5 @@
-// The link to a view: the model, the camera and the light travel in the address. The box fixture is
-// 1 m wide (x), 0.5 m high (y, standing on y = 0) and 0.25 m deep (z).
+// The link to a view: the model, the camera and the Scene tab travel in the address. The box fixture
+// is 1 m wide (x), 0.5 m high (y, standing on y = 0) and 0.25 m deep (z).
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec3 } from '../src/types.ts';
 import { boxGlb } from './fixtures.ts';
@@ -52,7 +52,7 @@ async function expectDefaultView(page: Page) {
   expect(apart(await camera(page), before)).toBeLessThan(1e-3);
 }
 
-test('the link opens the same model in the same view and light', async ({ page, context }) => {
+test('the link opens the same model in the same view, light and cut', async ({ page, context }) => {
   await recordClipboard(page);
   await openShared(page);
   await drag(page, centerOf(await canvasBox(page)), 170, 50);
@@ -64,11 +64,18 @@ test('the link opens the same model in the same view and light', async ({ page, 
   await setValue(page.getByLabel('Key light strength'), '3');
   await setValue(page.getByLabel('Key light colour'), '#ff4020');
   await setValue(page.getByLabel('Ground shadow'), '0.9');
+  // The front shows the light, and its left end shows the cut.
+  const front = await patchAt(page, [0, 0.25, 0.125]);
+  const end = await patchAt(page, [-0.42, 0.25, 0.125]);
+  const uncut = await meanColor(page, end);
+  await page.getByLabel('Cross-section').selectOption({ label: 'Left to right' });
+  await setValue(page.getByLabel('Cut position'), '0.3');
+  await page.getByLabel('Keep the other side').check();
   await page.waitForTimeout(300); // The outdoor light is drawn once the renderer has baked it.
   const query = await copyLink(page);
   const [shown, view] = [await corners(page), await camera(page)];
-  const front = await patchAt(page, [0, 0.25, 0.125]);
-  const color = await meanColor(page, front);
+  const colors = [...(await meanColor(page, front)), ...(await meanColor(page, end))];
+  expect(Math.max(...uncut.map((value, i) => Math.abs(value - colors[3 + i]))), 'the end is cut away').toBeGreaterThan(5);
 
   const other = await context.newPage();
   await openShared(other, query);
@@ -85,8 +92,11 @@ test('the link opens the same model in the same view and light', async ({ page, 
   await expect(other.getByLabel('Key light strength')).toHaveValue('3');
   await expect(other.getByLabel('Key light colour')).toHaveValue('#ff4020');
   await expect(other.getByLabel('Ground shadow')).toHaveValue('0.9');
-  const copy = await meanColor(other, front);
-  copy.forEach((value, i) => expect(Math.abs(value - color[i]), `colour ${copy} against ${color}`).toBeLessThan(2));
+  await expect(other.getByLabel('Cross-section')).toHaveValue('x');
+  await expect(other.getByLabel('Cut position')).toHaveValue('0.3');
+  await expect(other.getByLabel('Keep the other side')).toBeChecked();
+  const copies = [...(await meanColor(other, front)), ...(await meanColor(other, end))];
+  copies.forEach((value, i) => expect(Math.abs(value - colors[i]), `colours ${copies} against ${colors}`).toBeLessThan(2));
   // Copied again, untouched, it is the same link.
   await recordClipboard(other);
   await other.reload();

@@ -4,8 +4,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Section, Vec3, ViewerEvents } from '../src/types.ts';
 import {
-  camera, canvasBox, centerOf, clickPoint, inside, loadFixture, meanColor, openViewer, patchAt, serveFixtures, settle,
-  toScreen,
+  camera, canvasBox, centerOf, clickPoint, inside, loadFixture, meanColor, openViewer, patchAt, serveFixtures, setValue,
+  settle, toScreen,
 } from './helpers.ts';
 
 type Color = [number, number, number];
@@ -162,6 +162,18 @@ test('a click goes through the part that is cut away', async ({ page }) => {
   expect(line.surfaceDistance).toBeCloseTo(0.2, 2);
 });
 
+test('a pin goes on the surface that is left, never on the cut face', async ({ page }) => {
+  await open(page);
+  await page.getByLabel('Cross-section').selectOption({ label: 'Left to right' });
+  await tool(page, 'Pin').click();
+  await expect(page.getByTestId('hint')).toHaveText('Pin: click the surface, not the cut face. Esc stops.');
+  await clickPoint(page, MIDDLE);
+  await settle(page);
+  await expect(pins(page)).toHaveCount(0);
+  await clickPoint(page, LEFT);
+  await expect(pins(page)).toHaveCount(1);
+});
+
 test('pins dim on the part that is cut away, and clear where it hid them', async ({ page }) => {
   await open(page, 'slot.glb');
   await page.evaluate(() => window.__viewer.setPins([
@@ -231,4 +243,30 @@ test('a cut that closes during a flight to a pin does not leave the camera in th
   await page.evaluate(() => window.__viewer.resetView());
   await settle(page);
   expect(await goToPin(true), 'the camera is in the right wall').toBe(false);
+});
+
+test('the Scene tab sets the cut, and None shows the whole model', async ({ page }) => {
+  await open(page);
+  const whole = await colorAt(page, RIGHT);
+  const section = page.getByLabel('Cross-section');
+  const position = page.getByLabel('Cut position');
+  await expect(section).toHaveValue('none');
+  await expect(position, 'nothing to move without a cut').toHaveCount(0);
+
+  await section.selectOption({ label: 'Left to right' });
+  await expect(position).toHaveValue('0.5');
+  await settle(page);
+  expect(isCutFace(await colorAt(page, MIDDLE))).toBe(true);
+
+  await setValue(position, '0.9');
+  await settle(page);
+  expect(difference(await colorAt(page, RIGHT), whole)).toBeLessThan(2);
+  await page.getByLabel('Keep the other side').check();
+  await settle(page);
+  expect(difference(await colorAt(page, RIGHT), whole)).toBeGreaterThan(10);
+
+  await section.selectOption({ label: 'None' });
+  await expect(position).toHaveCount(0);
+  await settle(page);
+  expect(difference(await colorAt(page, RIGHT), whole)).toBeLessThan(2);
 });

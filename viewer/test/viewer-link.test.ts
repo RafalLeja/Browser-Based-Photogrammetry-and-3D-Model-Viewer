@@ -16,11 +16,14 @@ const OTHER_SCENE: SceneSettings = {
   keyLight: 5,
   keyLightColor: '#ff8800',
   groundShadow: 0.05,
+  section: 'z',
+  sectionPosition: 0.31,
+  sectionFlip: true,
 };
 
 const read = (query: string) => new URLSearchParams(query);
 
-test('a link holds the model, the view, and only the light that was changed', () => {
+test('a link holds the model, the view, and only the settings that were changed', () => {
   assert.equal(linkParams('DamagedHelmet', VIEW, FIRST_SCENE).toString(), 'model=DamagedHelmet&camera=1_2_3_0_0.5_0_1.78');
   assert.equal(
     linkParams('7', VIEW, { ...FIRST_SCENE, environment: 'Outdoor', exposure: 1.5 }).toString(),
@@ -68,7 +71,7 @@ test('an address without a view, or with a broken one, has no view', () => {
   for (const camera of broken) assert.equal(viewFrom(new URLSearchParams({ camera })), undefined, `camera=${camera}`);
 });
 
-test('a light setting that makes no sense keeps its starting value, the others still count', () => {
+test('a setting that makes no sense keeps its starting value, the others still count', () => {
   const nonsense: Record<string, string[]> = {
     environment: ['', 'Mars', 'outdoor', 'constructor'],
     showBackground: ['', 'yes', '1'],
@@ -78,6 +81,9 @@ test('a light setting that makes no sense keeps its starting value, the others s
     keyLight: ['', '-1', '5.01'],
     keyLightColor: ['', 'red', '#fff', '#12345g', '#1234567', 'url(x)'],
     groundShadow: ['', '-0.01', '1.01'],
+    section: ['', 'X', 'xy', 'constructor'],
+    sectionPosition: ['', '-0.01', '1.01', 'half'],
+    sectionFlip: ['', 'yes', '1'],
   };
   for (const [name, values] of Object.entries(nonsense)) {
     for (const value of values) {

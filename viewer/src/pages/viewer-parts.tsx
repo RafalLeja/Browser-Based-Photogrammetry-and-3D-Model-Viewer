@@ -205,7 +205,7 @@ export function CopyLink({ dropped, disabled, onCopy }: { dropped: boolean; disa
         Copy link to this view
       </button>
       <p id="vp-link-note" className="vp-note">
-        {dropped ? 'A dropped file is only on this computer, so it has no link.' : 'It opens this model with the same view and light.'}
+        {dropped ? 'A dropped file is only on this computer, so it has no link.' : 'It opens the same view, light and cut.'}
       </p>
     </div>
   );
@@ -336,12 +336,35 @@ function Range({ id, label, max, value, onChange }: RangeProps) {
   );
 }
 
+/** Named after the way the cut goes when its slider moves up. */
+const SECTIONS: [SceneSettings['section'], string][] = [
+  ['none', 'None'],
+  ['x', 'Left to right'],
+  ['y', 'Bottom to top'],
+  ['z', 'Back to front'],
+];
+
 export function SceneTab({ model, settings, onChange }: { model: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
   // Only the HDR environment is a picture; the others are lighting without a backdrop.
   const hasBackground = settings.environment === 'Studio HDR';
   return (
     <div className="vp-stack">
       {model}
+      <div className="vp-field">
+        <label htmlFor="vp-section">Cross-section</label>
+        <select id="vp-section" value={settings.section} onChange={(event) => onChange({ section: event.target.value as SceneSettings['section'] })}>
+          {SECTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+      {settings.section !== 'none' && (
+        <>
+          <Range id="vp-section-position" label="Cut position" max={SCENE_MAX.sectionPosition} value={settings.sectionPosition} onChange={(sectionPosition) => onChange({ sectionPosition })} />
+          <div className="vp-check">
+            <input id="vp-section-flip" type="checkbox" checked={settings.sectionFlip} onChange={(event) => onChange({ sectionFlip: event.target.checked })} />
+            <label htmlFor="vp-section-flip">Keep the other side</label>
+          </div>
+        </>
+      )}
       <div className="vp-field">
         <label htmlFor="vp-environment">Environment</label>
         <select id="vp-environment" value={settings.environment} onChange={(event) => onChange({ environment: event.target.value as EnvironmentName })}>

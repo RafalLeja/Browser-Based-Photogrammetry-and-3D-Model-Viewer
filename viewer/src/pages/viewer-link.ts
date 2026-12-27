@@ -1,13 +1,14 @@
-// The link to a view: the model, the camera and the light as address parameters, for example
+// The link to a view: the model, the camera and the Scene tab as address parameters, for example
 // /viewer?model=eagle&camera=1_0.5_2_0_0.2_0_1.78&exposure=1.5. Settings left at their starting value stay
 // out, so links are short. An address can be typed by hand, so reading one never trusts it.
 // No React and no three here, so the unit tests can check it.
-import type { CameraView, ToneMappingName } from '../types';
+import type { CameraView, Section, ToneMappingName } from '../types';
 
 export const ENVIRONMENT_NAMES = ['Studio HDR', 'Studio', 'Outdoor', 'Room', 'None'] as const;
 export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
 
 const TONE_MAPPING_NAMES: ToneMappingName[] = ['neutral', 'aces', 'agx', 'none'];
+const SECTIONS: SceneSettings['section'][] = ['none', 'x', 'y', 'z'];
 
 /** What the Scene tab sets. In a link each one is a parameter of the same name. */
 export interface SceneSettings {
@@ -19,6 +20,9 @@ export interface SceneSettings {
   keyLight: number;
   keyLightColor: string;
   groundShadow: number;
+  section: Section['axis'] | 'none';
+  sectionPosition: number;
+  sectionFlip: boolean;
 }
 
 export const FIRST_SCENE: SceneSettings = {
@@ -30,12 +34,15 @@ export const FIRST_SCENE: SceneSettings = {
   keyLight: 1,
   keyLightColor: '#ffffff',
   groundShadow: 0.5,
+  section: 'none',
+  sectionPosition: 0.5,
+  sectionFlip: false,
 };
 
 /** Where the sliders end; they all start at 0. */
-export const SCENE_MAX = { environmentStrength: 3, exposure: 3, keyLight: 5, groundShadow: 1 };
+export const SCENE_MAX = { environmentStrength: 3, exposure: 3, keyLight: 5, groundShadow: 1, sectionPosition: 1 };
 
-/** The address parameters that open `model` in this view and light. */
+/** The address parameters that open `model` in this view with these settings. */
 export function linkParams(model: string, view: CameraView, scene: SceneSettings): URLSearchParams {
   // Eight digits, as a vertex in the file has seven. Underscores, because an address escapes commas.
   const camera = [...view.position, ...view.target, view.aspect].map((value) => Number(value.toPrecision(8))).join('_');
@@ -54,7 +61,7 @@ export function viewFrom(params: URLSearchParams): CameraView | undefined {
   return aspect > 0 ? { position: [px, py, pz], target: [tx, ty, tz], aspect } : undefined;
 }
 
-/** The light in an address; what is missing or makes no sense keeps its starting value. */
+/** The settings in an address; what is missing or makes no sense keeps its starting value. */
 export function sceneFrom(params: URLSearchParams): SceneSettings {
   const text = (key: keyof SceneSettings) => params.get(key) ?? '';
   const slider = (key: keyof typeof SCENE_MAX) => {
@@ -70,5 +77,8 @@ export function sceneFrom(params: URLSearchParams): SceneSettings {
     keyLight: slider('keyLight'),
     keyLightColor: /^#[0-9a-f]{6}$/i.test(text('keyLightColor')) ? text('keyLightColor').toLowerCase() : FIRST_SCENE.keyLightColor,
     groundShadow: slider('groundShadow'),
+    section: SECTIONS.find((name) => name === text('section')) ?? FIRST_SCENE.section,
+    sectionPosition: slider('sectionPosition'),
+    sectionFlip: text('sectionFlip') === 'true',
   };
 }

@@ -22,9 +22,10 @@ const STEPS: Record<MeasureTool, string[]> = {
 
 const NAMES: Record<MeasureTool, string> = { distance: 'Distance', angle: 'Angle', height: 'Height' };
 
-export function hintFor(tool: Tool, clicks: number): string {
+/** `cut`: the model is cut open, and a pin does not stick to the cut face. */
+export function hintFor(tool: Tool, clicks: number, cut = false): string {
   if (tool === 'move') return '';
-  if (tool === 'pin') return 'Pin: click the model to place a pin. Esc stops.';
+  if (tool === 'pin') return `Pin: click ${cut ? 'the surface, not the cut face' : 'the model to place a pin'}. Esc stops.`;
   return `${NAMES[tool]}: ${STEPS[tool][clicks] ?? STEPS[tool][0]}. Esc cancels.`;
 }
 
