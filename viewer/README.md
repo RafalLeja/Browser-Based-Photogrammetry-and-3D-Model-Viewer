@@ -1,6 +1,6 @@
 # Viewer
 
-A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It will gain a measuring ruler (W04) and annotation pins (W05). The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
+A framework-free 3D model viewer built with Three.js. It shows the models produced by our photogrammetry pipeline (GLB, or the PLY mesh the pipeline exports today), with PBR lighting, HDR environments and a soft contact shadow. It has measuring tools (distance, angle, height) and annotation pins. The web frontend embeds it through a small API, so the frontend never depends on Three.js types.
 
 ## Requirements
 
@@ -16,6 +16,7 @@ npm test            # Unit tests, with Node's built-in test runner
 npm run typecheck   # Type-check the source and the tests
 npm run build       # Type-check, then build into dist/
 npm run check       # Type-check, tests and build. Run it before committing.
+npm run e2e         # Browser tests with Playwright: the pages, the 3D behaviour and the viewer page
 ```
 
 `index.html` is the frontend's entry page (React). Its `/viewer` route, in `src/pages/viewerpage.tsx`, embeds the viewer.
@@ -23,9 +24,37 @@ npm run check       # Type-check, tests and build. Run it before committing.
 On the viewer page:
 
 - Add `?webgl` to the URL to force the WebGL 2 fallback.
-- Drop a `.glb` or `.ply` file anywhere on the page to load it. This is the quickest way to test a pipeline export. A dropped `.ply` is flipped with `up: [0, -1, 0]`, because COLMAP's +Y points down.
+- Drop a `.glb`, `.gltf` or `.ply` file anywhere on the page to open it; other files are refused with a message. This is the quickest way to test a pipeline export. A dropped `.ply` is flipped with `up: [0, -1, 0]`, because COLMAP's +Y points down.
 - The model "eagle (pipeline PLY)" is Rafał's pipeline output (`public/models/eagle-dense.ply`, 3.2 million triangles). Its `up` is the normal of the ground it stands on, measured with PCA, so it stands level.
-- The model "missing file (error test)" fails on purpose, so you can see how an error looks.
+- Open `/viewer?model=errorTest` to see how a failed load looks: that model's file is missing on purpose.
+
+## The viewer page
+
+![The viewer page: model chip, step hint, panel and tool dock](../docs/images/viewer/w07/viewer-page.png)
+
+- **Model chip** (top left): the model's name, its triangles, its real size ("Size not set" for a scan until it is calibrated) and the renderer in use (WebGPU or WebGL 2).
+- **Tool dock** (bottom): Move, Distance, Angle, Height and Pin, then Reset view, Auto-turn, Fullscreen, Panel and Help. Hover a button to see its name and key.
+- **Hint** (top): what to click next while a tool is on.
+- **Panel** (right, a bottom sheet on phones): three tabs. The left and right arrow keys move between the tabs.
+  - **Scene**: the model picker, the environment (Studio HDR, Studio, Outdoor, Room or None), Show background (Studio HDR only), environment strength, exposure, tone mapping, key light strength and colour, and ground shadow.
+  - **Measure**: every result, newest first. "Show lengths in" picks mm, cm or m once the real size is set. Under Real size, type the real length of the last distance (for example "30 cm") and press Apply to scale the scan. Clear all removes every line.
+  - **Pins**: each pin with its number, title and note. Click a pin to fly the camera to it, or delete one or all of them.
+  - Choosing a measuring tool opens the Measure tab; choosing Pin opens the Pins tab. Opening another model clears measurements and pins.
+- **States**: a loading bar while a model downloads; a card with Try again, Choose another model and Back to the gallery when a model cannot be opened; a notice for an unknown `?model=` id or a file that cannot be opened.
+
+| Key | Action |
+| --- | --- |
+| V | Move: look around without measuring |
+| D, A, H | Distance, Angle, Height |
+| P | Place pins |
+| Esc | Cancel a started measurement; press it again to go back to Move |
+| R | Reset view |
+| T | Auto-turn |
+| F | Full screen |
+| I | Show or hide the panel |
+| ? | Help, with all the mouse, touch and keyboard controls |
+
+The keys do nothing while you type in a field, or while Ctrl, Alt or Cmd is held.
 
 ## API reference
 
@@ -41,11 +70,14 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `viewer.resetView()` | implemented: back to the default view of the current model | W02 |
 | `viewer.setAutoRotate(on)` | implemented: one turn in 30 seconds, pauses while the user drags | W02 |
 | `viewer.setLighting(update)` | implemented | W01 |
-| `viewer.setEnvironment(options)` | partial: presets `studio` and `outdoor` missing | W06 |
+| `viewer.setEnvironment(options)` | implemented: an HDR file, or the presets `room`, `studio`, `outdoor` (generated, nothing to download) and `none` | W01, W07 |
 | `viewer.enableMeasure(on, tool?)` | implemented: `'distance'` (2 clicks: straight line, plus the path over the surface where longer), `'angle'` (3 clicks, corner 2nd), `'height'` (2 clicks: vertical, level, slope) | W06 |
 | `viewer.clearMeasurements()` | implemented; `load()` does it too | W06 |
 | `viewer.setUnits(units)` / `viewer.units` | implemented: `scale` is metres per model unit (`null` until a scan is calibrated), `unit` is `'auto'`, `'mm'`, `'cm'` or `'m'` | W06 |
-| `viewer.addPin(pin)` / `viewer.removePin(id)` | stub: stores the pin and logs a warning, draws nothing | W05 |
+| `viewer.setPins(pins)` / `viewer.addPin(pin)` / `viewer.removePin(id)` | implemented: numbered buttons over the model in list order, dimmed while the model hides them | W05 |
+| `viewer.enablePinPlacing(on)` | implemented: while on, a click on the model emits `pin-place`; while the measure tool is also on, it takes the click | W05 |
+| `viewer.setActivePin(id)` / `viewer.focusPin(id)` | implemented: highlight a pin; fly the camera to it, facing its surface | W05 |
+| `viewer.toScreen(point)` | implemented: a point in the file's own coordinates to CSS pixels on the canvas, for the page's own labels; `null` before the first model | W07 |
 | `viewer.on(type, handler)` | implemented, returns an unsubscribe function | W01 |
 | `viewer.dispose()` | implemented, a second call does nothing | W01 |
 
@@ -65,8 +97,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `LightingUpdate.keyLight` | `{ intensity, color, direction }`, all optional | implemented | W01 |
 | `LightingUpdate.groundShadow` | `{ opacity }`, 0 hides the shadow, 1 is the darkest, starts at 0.5 | implemented | W02 |
 | `EnvironmentOptions.hdrUrl` | `string`, takes precedence over `preset` | implemented | W01 |
-| `EnvironmentOptions.preset` | `'room'`, `'none'` | implemented | W01 |
-| `EnvironmentOptions.preset` | `'studio'`, `'outdoor'` | not implemented: logs a warning and keeps the current environment | W06 |
+| `EnvironmentOptions.preset` | `'room'`, `'studio'`, `'outdoor'`, `'none'` | implemented | W01, W07 |
 | `EnvironmentOptions.intensity` | `number`, starts at 1 | implemented | W01 |
 | `EnvironmentOptions.showBackground` | `boolean`, starts as `false`: the canvas is transparent | implemented | W01 |
 
@@ -81,7 +112,8 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 | `angle` | `{ points, degrees }`, the corner is `points[1]` | implemented | W06 |
 | `height` | `{ start, end, height, run, slope }`, model units, `slope` in degrees | implemented | W06 |
 | `pending` | `{ tool, points }`: clicks so far of an unfinished measurement, 0 when none | implemented | W06 |
-| `pin-click` | `{ id }` | not emitted yet | W05 |
+| `pin-click` | `{ id }`, a pin was clicked or activated with the keyboard | implemented | W05 |
+| `pin-place` | `{ position, normal }`, the clicked surface point in the file's own coordinates | implemented | W05 |
 
 ### Behaviour to rely on
 
@@ -89,6 +121,7 @@ Types are in [`src/types.ts`](src/types.ts). Everything is exported from [`src/i
 - **Transparent canvas:** the viewer draws only the model and its shadow. The container's CSS background is what shows behind them. `showBackground: true` shows the HDR panorama instead.
 - **Camera fit:** the whole model fits in any container shape, including a tall, narrow panel, with a 20 % margin. When the container resizes, the camera refits, until the user first drags or zooms. From then on their view stays. `load()` and `resetView()` give the framing back to the viewer.
 - **Camera limits:** panning keeps the orbit centre within one model radius of the model's centre, so the model cannot be lost. The mouse wheel zooms towards the pointer.
+- **Solid models:** the camera cannot enter a mesh. Zooming, turning and panning stop just before the surface, and a flight to a pin goes around the model, not through it. Point clouds are not solid: the camera may fly into them.
 - **PLY files:** a PLY with faces (the pipeline's Poisson mesh) becomes a lit mesh with its vertex colours, and normals are computed when the file has none. A PLY without faces (a sparse export) becomes a 1-pixel point cloud: WebGPU draws no bigger points.
 - **Failed load:** `load()` rejects and emits `error` with `code: 'load'`, and the current model stays on screen. If the server answered, `httpStatus` holds its status (404, 401, ...). A model whose vertex positions are NaN or infinite fails the same way.
 - **Overlapping loads:** a newer `load()`, or `dispose()`, cancels the download in progress. The replaced call rejects with an `Error` whose `name` is `'AbortError'` and emits no `error` event. Handle it with `if (error.name === 'AbortError') return;`.
@@ -152,8 +185,10 @@ viewer/
 │  ├─ loading.ts       Model format, progress payload and error helpers
 │  ├─ framing.ts       Camera distance maths
 │  ├─ main.tsx, app.tsx, app.css   Frontend shell and routes
-│  └─ pages/           Frontend pages: gallery, viewer page with lil-gui controls
-└─ test/               Unit tests for events.ts, model.ts, loading.ts and framing.ts
+│  └─ pages/           Frontend pages: gallery, upload, sign-in, and the viewer page with its
+│                      tool dock and panel (viewer-parts.tsx, viewer-text.ts, viewer.css)
+├─ test/               Unit tests (Node's test runner)
+└─ e2e/                Browser tests (Playwright) with models generated in the test code
 ```
 
 Only `viewer.ts`, `model.ts` and `shadow.ts` import three. `loading.ts` and `framing.ts` have no three import, so Node tests them without a browser.

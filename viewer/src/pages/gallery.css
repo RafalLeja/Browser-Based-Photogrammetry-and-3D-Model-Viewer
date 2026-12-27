@@ -37,6 +37,7 @@
 
 /* Pasek wyszukiwania jako pływająca wyspa */
 .filters-section {
+    margin-top: 20px;
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
@@ -124,6 +125,7 @@
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 24px;
+    padding-bottom: 40px;
 }
 
 .card {
@@ -209,7 +211,8 @@
 }
 
 .tag {
-    background: rgba(255, 255, 255, 0.12);
+    /* Dark glass keeps white text readable on bright photos too. */
+    background: rgba(20, 21, 26, 0.6);
     color: #ffffff;
     border: 1px solid rgba(255, 255, 255, 0.18);
     backdrop-filter: blur(8px);
@@ -253,6 +256,8 @@
         grid-template-columns: 1fr;
     }
 
+    .search-box,
+    .sort-box,
     .input-wrapper {
         width: 100%;
     }

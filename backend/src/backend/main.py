@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 import shutil
 import tempfile
 from pathlib import Path
@@ -8,16 +9,14 @@ from pwdlib import PasswordHash
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from photogrammetry_lib.photogrammetry import PhotogrammetryModel, PhotogrammetryStep
 from photogrammetry_lib.storage import STORAGE_DIR
-from .database import UserDB, get_db
 
 import uuid
-from datetime import datetime
 from fastapi.staticfiles import StaticFiles
 from .database import ModelDB, SessionLocal, UserDB, get_db
 
@@ -54,18 +53,61 @@ def format_step_label(step_name: str) -> str:
     return step_name.replace("_", " ").capitalize()
 
 
-@app.post("/api/pipeline/start")
+# shortcut: sessions live in memory, so a server restart signs everyone out; store them in the
+# database once that matters.
+SESSIONS: dict[str, int] = {}
+
+PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+MIN_PHOTOS = 3
+
+
+def new_session(user: UserDB) -> str:
+    token = secrets.token_urlsafe(32)
+    SESSIONS[token] = user.id
+    return token
+
+
+def require_user(
+    db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> UserDB:
+    scheme, _, token = (authorization or "").partition(" ")
+    user_id = SESSIONS.get(token) if scheme.lower() == "bearer" else None
+    user = db.get(UserDB, user_id) if user_id is not None else None
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Sign in to upload photos.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+@app.post("/api/pipeline/start", dependencies=[Depends(require_user)])
 async def start_pipeline(
     object_name: Annotated[str, Form()],
     files: Annotated[list[UploadFile], File()],
 ):
+    uploads = [f for f in files if f.filename]
+    refused = [
+        Path(f.filename).name
+        for f in uploads
+        if Path(f.filename).suffix.lower() not in PHOTO_SUFFIXES
+    ]
+    if refused:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only photos can be uploaded (jpg, jpeg, png, tif, tiff): {', '.join(refused)}",
+        )
+    if len(uploads) < MIN_PHOTOS:
+        raise HTTPException(status_code=400, detail=f"Upload at least {MIN_PHOTOS} photos.")
+
     temp_dir = Path(tempfile.mkdtemp(prefix="photogrammetry_upload_"))
     saved_images: list[Path] = []
 
-    for upload_file in files:
-        if not upload_file.filename:
-            continue
-        file_dest = temp_dir / Path(upload_file.filename).name
+    for index, upload_file in enumerate(uploads):
+        # The number keeps photos that share a name, e.g. from two cameras, from overwriting each other.
+        file_dest = temp_dir / f"{index:04d}_{Path(upload_file.filename).name}"
         with open(file_dest, "wb") as buffer:
             shutil.copyfileobj(upload_file.file, buffer)
         saved_images.append(file_dest)
@@ -120,7 +162,6 @@ async def start_pipeline(
                     file_url=f"http://localhost:8000/files/models/{model_id}.glb",
                     thumbnail_url=thumbnail_url,
                     tags=["Photogrammetry", "3D Scan"],
-                    created_at=datetime.utcnow(),
                 )
                 db.add(new_model)
                 db.commit()
@@ -180,7 +221,6 @@ class RegisterRequest(BaseModel):
     name: str
     email: str
     password: str
-    role: str = "Curator"
 
 
 def make_initials(name: str) -> str:
@@ -201,7 +241,6 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
         email=data.email,
         password_hash=password_hasher.hash(data.password),
         name=data.name.strip(),
-        role=data.role,
         initials=make_initials(data.name),
     )
     db.add(new_user)
@@ -212,6 +251,7 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
         "name": new_user.name,
         "role": new_user.role,
         "initials": new_user.initials,
+        "token": new_session(new_user),
     }
 
 
@@ -226,4 +266,5 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
         "name": user.name,
         "role": user.role,
         "initials": user.initials,
+        "token": new_session(user),
     }
