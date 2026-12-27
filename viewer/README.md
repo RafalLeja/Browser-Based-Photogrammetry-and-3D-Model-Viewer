@@ -178,6 +178,85 @@ offError();
 viewer.dispose();
 ```
 
+## How measuring and pins work
+
+The page owns the tools, the lists and the texts; the engine owns everything on the canvas. They talk only through the methods and events above. The engine is `viewer.ts`, the surface path `surface.ts`, the overlay `overlay.ts` and the pin layer `pins.ts`. `docs/images/viewer/w09` has both diagrams as pictures: export them again after a change here.
+
+Measuring a distance:
+
+```mermaid
+sequenceDiagram
+    actor Visitor
+    participant Page as Viewer page
+    participant Engine
+    participant Surface as Surface path
+    participant Overlay
+
+    Visitor->>Page: Choose Distance
+    Page->>Engine: enableMeasure(true, 'distance')
+    Page-->>Visitor: Hint: click the first point
+    Visitor->>Engine: Click the model
+    Engine->>Engine: Cast a ray through the click
+    Engine-->>Page: pending { points: 1 }
+    Page-->>Visitor: Hint: click the second point
+    Visitor->>Engine: Click the model
+    Engine->>Engine: Cast a ray through the click
+    Engine-->>Page: pending { points: 0 }
+    Engine->>Surface: surfacePath(start, end)
+    Surface-->>Engine: Path over the surface
+    Engine-->>Page: measure { distance, surfaceDistance }
+    Page-->>Visitor: New result in the Measure tab
+    loop Every frame
+        Engine->>Overlay: Points and labels in pixels
+        Overlay-->>Visitor: Lines over the model
+    end
+    opt The scan has no real size yet
+        Visitor->>Page: Type the line's real length
+        Page->>Page: scale = real length<br/>/ measured length
+        Page->>Engine: setUnits({ scale })
+        Page-->>Visitor: All lengths in real units
+    end
+```
+
+Placing a pin and going back to it:
+
+```mermaid
+sequenceDiagram
+    actor Visitor
+    participant Page as Viewer page
+    participant Engine
+    participant Pins as Pin layer
+
+    Visitor->>Page: Choose Pin
+    Page->>Engine: enablePinPlacing(true)
+    Page-->>Visitor: Hint: click the model
+    Visitor->>Engine: Click the model
+    Engine->>Engine: Cast a ray: point<br/>and surface normal
+    Engine-->>Page: pin-place { position, normal }
+    Page->>Engine: addPin(pin), setActivePin(id)
+    Engine->>Pins: Create a numbered button
+    Page-->>Visitor: Title field, ready to type
+    Visitor->>Page: Type a title and a note
+    Page->>Engine: addPin(pin) with the same id
+    loop Every frame
+        Engine->>Engine: Ten times per second:<br/>cast a ray to every pin
+        Engine->>Pins: Places in pixels, and which to dim
+        Pins-->>Visitor: Numbers over the model
+    end
+    Visitor->>Pins: Click a pin
+    Pins->>Engine: The pin's id
+    Engine-->>Page: pin-click { id }
+    Page->>Engine: setActivePin(id), focusPin(id)
+    Engine->>Engine: Find a view that nothing<br/>blocks, and test the way
+    alt The way is free
+        Engine-->>Visitor: The camera flies to the pin
+    else The model is in the way
+        Engine-->>Visitor: The camera jumps to the pin
+    end
+```
+
+The list in the Pins tab and the guided tour call `focusPin()` too.
+
 ## Units and coordinates
 
 Positions and distances are in metres (glTF convention: 1 unit = 1 m), and +Y is up. Models are not recentred or rescaled. `ModelInfo.size` and `center` are true metres only once the pipeline outputs real scale (W05). The contact shadow lies under the model's lowest point, so a model that is not +Y up gets its shadow on the wrong plane.
