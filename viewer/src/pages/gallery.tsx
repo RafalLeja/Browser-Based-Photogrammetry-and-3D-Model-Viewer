@@ -183,7 +183,11 @@ export function Gallery({ user }: GalleryProps) {
                     </span>
                   ))}
                 </div>
+              </div>
 
+              <div className="card-info">
+                <h3 className="card-title">{item.title}</h3>
+                <p className="card-date">{item.date}</p>
                 {user && (
                   <button
                     type="button"
@@ -196,10 +200,6 @@ export function Gallery({ user }: GalleryProps) {
                 )}
               </div>
 
-              <div className="card-info">
-                <h3 className="card-title">{item.title}</h3>
-                <p className="card-date">{item.date}</p>
-              </div>
             </div>
           </Link>
         ))}

@@ -309,11 +309,10 @@
 }
 
 .delete-model-btn {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    z-index: 2;
-    padding: 6px 10px;
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 12px;
     font-size: 12px;
     font-weight: 600;
     color: #fff;
@@ -326,5 +325,5 @@
 
 .delete-model-btn:hover {
     background-color: #a71d2a;
-    transform: scale(1.03);
+    transform: scale(1.01);
 }
