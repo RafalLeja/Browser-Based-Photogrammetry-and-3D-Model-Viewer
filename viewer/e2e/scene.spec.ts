@@ -125,6 +125,14 @@ test('a red key light makes the model redder', async ({ page }) => {
   expect(red - white).toBeGreaterThan(5);
 });
 
+test('the colour popup has room to open', async ({ page }) => {
+  await openViewer(page);
+  const left = await page.getByLabel('Key light colour').evaluate((field) => field.getBoundingClientRect().left);
+  // The browser hangs the popup on the field's left edge, and not every desktop moves it back onto
+  // the screen. Chrome's popup is 232 px wide.
+  expect(await page.evaluate(() => innerWidth) - left).toBeGreaterThan(240);
+});
+
 test('tone mapping changes the image', async ({ page }) => {
   await openBox(page);
   const clip = await boxRect(page);

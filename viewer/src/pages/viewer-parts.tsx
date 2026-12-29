@@ -366,9 +366,9 @@ export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; se
         </select>
       </div>
       <Range id="vp-key" label="Key light strength" max={5} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
-      <div className="vp-field vp-field--inline">
-        <label htmlFor="vp-key-color">Key light colour</label>
+      <div className="vp-check">
         <input id="vp-key-color" type="color" value={settings.keyLightColor} onChange={(event) => onChange({ keyLightColor: event.target.value })} />
+        <label htmlFor="vp-key-color">Key light colour</label>
       </div>
       <Range id="vp-shadow" label="Ground shadow" max={1} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
     </div>
