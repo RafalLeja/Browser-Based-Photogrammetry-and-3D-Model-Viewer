@@ -30,6 +30,18 @@ interface UploadProps {
   onSignedOut: () => void;
 }
 
+const PIPELINE_START_URL = 'http://localhost:8000/api/pipeline/start';
+
+class PipelineRequestError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'PipelineRequestError';
+    this.status = status;
+  }
+}
+
 export function Upload({ user, onSignedOut }: UploadProps) {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [folderName, setFolderName] = useState<string>('');
@@ -118,8 +130,8 @@ export function Upload({ user, onSignedOut }: UploadProps) {
       objectName: resolvedName,
       folderName,
       photoCount,
-      step: 'INIT',
-      stepLabel: 'Starting...',
+      step: 'UPLOAD',
+      stepLabel: 'Uploading photos',
       progress: 0,
       createdAt: 'just now',
     };
@@ -152,31 +164,64 @@ export function Upload({ user, onSignedOut }: UploadProps) {
     }
   };
 
-  const streamPipelineStatus = async (
-    body: ReadableStream<Uint8Array>,
-    jobId: string,
-    onStatusUpdate: (jobId: string, payload: SSEPayload) => void
-  ) => {
-    const reader = body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
+  // fetch cannot report how much of the request body has been sent, so the upload uses XHR.
+  const runPipeline = (
+    formData: FormData,
+    token: string,
+    onUploadProgress: (fraction: number) => void,
+    onEvent: (payload: SSEPayload) => void
+  ): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', PIPELINE_START_URL);
+      request.setRequestHeader('Authorization', `Bearer ${token}`);
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      let read = 0;
+      let buffer = '';
 
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
+      const readEvents = (final: boolean) => {
+        buffer += request.responseText.slice(read);
+        read = request.responseText.length;
 
-      for (const line of lines) {
-        const parsed = parseSSELine(line.trim());
-        if (parsed) {
-          onStatusUpdate(jobId, parsed);
+        const lines = buffer.split('\n');
+        buffer = final ? '' : (lines.pop() ?? '');
+
+        for (const line of lines) {
+          const parsed = parseSSELine(line.trim());
+          if (parsed) onEvent(parsed);
         }
-      }
-    }
-  };
+      };
+
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onUploadProgress(event.loaded / event.total);
+        }
+      };
+
+      request.onprogress = () => readEvents(false);
+      request.onerror = () => reject(new Error('Pipeline connection failed'));
+
+      request.onload = () => {
+        readEvents(true);
+
+        if (request.status === 401) {
+          reject(new PipelineRequestError(401, 'Sign in to upload photos.'));
+          return;
+        }
+        if (request.status < 200 || request.status >= 300) {
+          let detail = `Server error (HTTP ${request.status})`;
+          try {
+            const data = JSON.parse(request.responseText);
+            if (typeof data?.detail === 'string') detail = data.detail;
+          } catch {}
+          reject(new PipelineRequestError(request.status, detail));
+          return;
+        }
+        resolve();
+      };
+
+      request.send(formData);
+    });
 
   const resetForm = () => {
     setSelectedFiles([]);
@@ -199,29 +244,38 @@ export function Upload({ user, onSignedOut }: UploadProps) {
     resetForm();
 
     try {
-      const response = await fetch('http://localhost:8000/api/pipeline/start', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${user.token}` },
-        body: formData,
-      });
-
-      if (response.status === 401) {
+      await runPipeline(
+        formData,
+        user.token,
+        (fraction) => updateJobUploadProgress(newJob.id, fraction),
+        (payload) => updateJobStatus(newJob.id, payload)
+      );
+    } catch (err: unknown) {
+      if (err instanceof PipelineRequestError && err.status === 401) {
         onSignedOut();
         navigate('/login');
         return;
       }
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => null);
-        throw new Error(typeof data?.detail === 'string' ? data.detail : `Server error (HTTP ${response.status})`);
-      }
-
-      await streamPipelineStatus(response.body, newJob.id, updateJobStatus);
-    } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Pipeline connection failed';
       updateJobStatus(newJob.id, { step: 'ERROR', label: 'Failed', progress: 0, error: message });
     } finally {
       setIsUploading(false);
     }
+  };
+
+  const updateJobUploadProgress = (jobId: string, fraction: number) => {
+    setJobs((previousJobs) =>
+      previousJobs.map((job) =>
+        job.id === jobId
+          ? {
+              ...job,
+              step: 'UPLOAD',
+              stepLabel: 'Uploading photos',
+              progress: Math.round(fraction * 100),
+            }
+          : job
+      )
+    );
   };
 
   const updateJobStatus = (jobId: string, payload: SSEPayload) => {
