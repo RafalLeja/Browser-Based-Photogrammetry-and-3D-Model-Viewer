@@ -3,7 +3,16 @@ from urllib.parse import quote_plus
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import JSON, Column, DateTime, Integer, String, create_engine, text
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    create_engine,
+    text,
+)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER
 
@@ -48,6 +57,16 @@ class UserDB(Base):
     name = Column(String, nullable=False)
     role = Column(String, default="Curator")
     initials = Column(String, nullable=False)
+
+
+class SessionDB(Base):
+    __tablename__ = "sessions"
+
+    token = Column(String, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at = Column(DateTime, default=datetime.now)
 
 
 class ModelDB(Base):

@@ -18,7 +18,8 @@ from photogrammetry_lib.storage import STORAGE_DIR
 
 import uuid
 from fastapi.staticfiles import StaticFiles
-from .database import ModelDB, SessionLocal, UserDB, get_db
+from .database import ModelDB, SessionDB, SessionLocal, UserDB, get_db
+
 
 app = FastAPI()
 
@@ -53,17 +54,14 @@ def format_step_label(step_name: str) -> str:
     return step_name.replace("_", " ").capitalize()
 
 
-# shortcut: sessions live in memory, so a server restart signs everyone out; store them in the
-# database once that matters.
-SESSIONS: dict[str, int] = {}
-
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 MIN_PHOTOS = 3
 
 
-def new_session(user: UserDB) -> str:
+def new_session(db: Session, user: UserDB) -> str:
     token = secrets.token_urlsafe(32)
-    SESSIONS[token] = user.id
+    db.add(SessionDB(token=token, user_id=user.id))
+    db.commit()
     return token
 
 
@@ -72,8 +70,8 @@ def require_user(
     authorization: Annotated[str | None, Header()] = None,
 ) -> UserDB:
     scheme, _, token = (authorization or "").partition(" ")
-    user_id = SESSIONS.get(token) if scheme.lower() == "bearer" else None
-    user = db.get(UserDB, user_id) if user_id is not None else None
+    session = db.get(SessionDB, token) if scheme.lower() == "bearer" and token else None
+    user = db.get(UserDB, session.user_id) if session is not None else None
     if user is None:
         raise HTTPException(
             status_code=401,
@@ -100,7 +98,9 @@ async def start_pipeline(
             detail=f"Only photos can be uploaded (jpg, jpeg, png, tif, tiff): {', '.join(refused)}",
         )
     if len(uploads) < MIN_PHOTOS:
-        raise HTTPException(status_code=400, detail=f"Upload at least {MIN_PHOTOS} photos.")
+        raise HTTPException(
+            status_code=400, detail=f"Upload at least {MIN_PHOTOS} photos."
+        )
 
     temp_dir = Path(tempfile.mkdtemp(prefix="photogrammetry_upload_"))
     saved_images: list[Path] = []
@@ -251,7 +251,7 @@ def register(data: RegisterRequest, db: Session = Depends(get_db)):
         "name": new_user.name,
         "role": new_user.role,
         "initials": new_user.initials,
-        "token": new_session(new_user),
+        "token": new_session(db, new_user),
     }
 
 
@@ -266,7 +266,7 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
         "name": user.name,
         "role": user.role,
         "initials": user.initials,
-        "token": new_session(user),
+        "token": new_session(db, user),
     }
 
 

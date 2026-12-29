@@ -60,6 +60,11 @@ export function Upload({ user, onSignedOut }: UploadProps) {
         const response = await fetch('http://localhost:8000/api/models', {
           headers: { Authorization: `Bearer ${user.token}` },
         });
+        if (response.status === 401) {
+          onSignedOut();
+          navigate('/login');
+          return;
+        }
         if (!response.ok) return;
 
         const models: {
@@ -213,7 +218,7 @@ export function Upload({ user, onSignedOut }: UploadProps) {
           try {
             const data = JSON.parse(request.responseText);
             if (typeof data?.detail === 'string') detail = data.detail;
-          } catch {}
+          } catch { }
           reject(new PipelineRequestError(request.status, detail));
           return;
         }
@@ -268,11 +273,11 @@ export function Upload({ user, onSignedOut }: UploadProps) {
       previousJobs.map((job) =>
         job.id === jobId
           ? {
-              ...job,
-              step: 'UPLOAD',
-              stepLabel: 'Uploading photos',
-              progress: Math.round(fraction * 100),
-            }
+            ...job,
+            step: 'UPLOAD',
+            stepLabel: 'Uploading photos',
+            progress: Math.round(fraction * 100),
+          }
           : job
       )
     );
