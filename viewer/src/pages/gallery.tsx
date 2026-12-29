@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { MODELS_LIST } from '../data/models';
+import type { User } from '../types/user';
 import './gallery.css';
+
+interface GalleryProps {
+  user: User | null;
+}
 
 interface GalleryModel {
   id: string;
@@ -10,12 +15,27 @@ interface GalleryModel {
   thumbnail?: string;
   modelUrl?: string;
   tags: string[];
+  isFromDb?: boolean;
 }
 
 type SortOption = 'newest' | 'name-asc' | 'name-desc';
 
-export function Gallery() {
-  const [models, setModels] = useState<GalleryModel[]>(MODELS_LIST);
+const DELETED_STATIC_KEY = 'deleted_static_models';
+
+function getDeletedStaticIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_STATIC_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function Gallery({ user }: GalleryProps) {
+  const [models, setModels] = useState<GalleryModel[]>(() => {
+    const deletedIds = getDeletedStaticIds();
+    return MODELS_LIST.filter((m) => !deletedIds.includes(m.id));
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
   const [isLoading, setIsLoading] = useState(true);
@@ -27,7 +47,10 @@ export function Gallery() {
         return res.json();
       })
       .then((dbModels: GalleryModel[]) => {
-        setModels([...dbModels, ...MODELS_LIST]);
+        const taggedDbModels = dbModels.map((m) => ({ ...m, isFromDb: true }));
+        const deletedIds = getDeletedStaticIds();
+        const visibleStaticModels = MODELS_LIST.filter((m) => !deletedIds.includes(m.id));
+        setModels([...taggedDbModels, ...visibleStaticModels]);
       })
       .catch((err) => {
         console.error('Error loading models:', err);
@@ -36,6 +59,36 @@ export function Gallery() {
         setIsLoading(false);
       });
   }, []);
+
+  const handleDelete = async (e: MouseEvent<HTMLButtonElement>, model: GalleryModel) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const confirmed = window.confirm(`Are you sure you want to delete the model "${model.title}"?`);
+    if (!confirmed) return;
+
+    try {
+      if (model.isFromDb) {
+        const res = await fetch(`http://localhost:8000/api/models/${encodeURIComponent(model.id)}`, {
+          method: 'DELETE',
+        });
+
+        if (!res.ok) {
+          throw new Error('Error occured while deleting model.');
+        }
+      } else {
+        const deletedIds = getDeletedStaticIds();
+        if (!deletedIds.includes(model.id)) {
+          localStorage.setItem(DELETED_STATIC_KEY, JSON.stringify([...deletedIds, model.id]));
+        }
+      }
+
+      setModels((prev) => prev.filter((item) => item.id !== model.id));
+    } catch (err) {
+      console.error('Error deleting model:', err);
+      alert(err instanceof Error ? err.message : 'An error occurred while deleting the model.');
+    }
+  };
 
   const filteredAndSortedModels = models
     .filter((item) => {
@@ -130,6 +183,17 @@ export function Gallery() {
                     </span>
                   ))}
                 </div>
+
+                {user && (
+                  <button
+                    type="button"
+                    className="delete-model-btn"
+                    title="Delete model"
+                    onClick={(e) => handleDelete(e, item)}
+                  >
+                    Delete
+                  </button>
+                )}
               </div>
 
               <div className="card-info">

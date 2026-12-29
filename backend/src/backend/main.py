@@ -268,3 +268,28 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
         "initials": user.initials,
         "token": new_session(user),
     }
+
+
+@app.delete("/api/models/{model_id}")
+def delete_model(
+    model_id: str,
+    db: Session = Depends(get_db),
+):
+    model = db.query(ModelDB).filter(ModelDB.id == model_id).first()
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found.")
+
+    glb_path = MODELS_DIR / f"{model_id}.glb"
+    if glb_path.exists():
+        glb_path.unlink()
+
+    if model.thumbnail_url:
+        thumb_filename = Path(model.thumbnail_url).name
+        thumb_path = THUMBNAILS_DIR / thumb_filename
+        if thumb_path.exists():
+            thumb_path.unlink()
+
+    db.delete(model)
+    db.commit()
+
+    return {"message": "Model deleted", "id": model_id}
