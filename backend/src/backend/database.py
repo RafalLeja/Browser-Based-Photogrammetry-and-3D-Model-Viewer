@@ -3,7 +3,7 @@ from urllib.parse import quote_plus
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import JSON, Column, DateTime, Integer, String, create_engine
+from sqlalchemy import JSON, Column, DateTime, Integer, String, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER
 
@@ -57,11 +57,28 @@ class ModelDB(Base):
     title = Column(String, nullable=False)
     file_url = Column(String, nullable=False)
     thumbnail_url = Column(String, nullable=True)
+    photo_count = Column(Integer, default=0)
+    folder_name = Column(String, nullable=True)
     tags = Column(JSON, default=list)
     created_at = Column(DateTime, default=datetime.now)
 
 
 Base.metadata.create_all(bind=engine)
+
+
+def ensure_schema_updates() -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE models ADD COLUMN IF NOT EXISTS photo_count INTEGER DEFAULT 0"
+            )
+        )
+        conn.execute(
+            text("ALTER TABLE models ADD COLUMN IF NOT EXISTS folder_name VARCHAR")
+        )
+
+
+ensure_schema_updates()
 
 
 def get_db():

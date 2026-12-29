@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import './upload.css';
 import { Link, useNavigate } from 'react-router-dom';
 import type { User } from '../types/user';
@@ -42,6 +42,47 @@ export function Upload({ user, onSignedOut }: UploadProps) {
   const jobCount = useRef(0);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    const loadSavedModels = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/api/models', {
+          headers: { Authorization: `Bearer ${user.token}` },
+        });
+        if (!response.ok) return;
+
+        const models: {
+          id: string;
+          title: string;
+          date: string;
+          photoCount?: number;
+          folderName?: string;
+        }[] = await response.json();
+
+        const completedJobs: PipelineJob[] = models.map((m) => ({
+          id: m.id,
+          objectName: m.title,
+          folderName: m.folderName ?? 'Saved model',
+          photoCount: m.photoCount ?? 0,
+          step: 'FINISHED',
+          stepLabel: 'Done',
+          progress: 100,
+          createdAt: m.date,
+          modelId: m.id,
+        }));
+
+        setJobs((prev) => {
+          const existingIds = new Set(prev.map((j) => j.id));
+          const uniqueSaved = completedJobs.filter((j) => !existingIds.has(j.id));
+          return [...prev, ...uniqueSaved];
+        });
+      } catch (err) {
+        console.error('Failed to load saved models:', err);
+      }
+    };
+
+    loadSavedModels();
+  }, [user.token]);
+
   const handleFolderSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return;
 
@@ -84,9 +125,14 @@ export function Upload({ user, onSignedOut }: UploadProps) {
     };
   };
 
-  const buildPipelineFormData = (objectName: string, files: File[]): FormData => {
+  const buildPipelineFormData = (
+    objectName: string,
+    folderName: string,
+    files: File[]
+  ): FormData => {
     const formData = new FormData();
     formData.append('object_name', objectName);
+    formData.append('folder_name', folderName);
     files.forEach((file) => {
       formData.append('files', file, file.name);
     });
@@ -147,7 +193,7 @@ export function Upload({ user, onSignedOut }: UploadProps) {
     setIsUploading(true);
 
     const newJob = createInitialJob(objectName, folderName, selectedFiles.length);
-    const formData = buildPipelineFormData(newJob.objectName, selectedFiles);
+    const formData = buildPipelineFormData(newJob.objectName, folderName, selectedFiles);
 
     setJobs((prev) => [newJob, ...prev]);
     resetForm();
@@ -196,12 +242,13 @@ export function Upload({ user, onSignedOut }: UploadProps) {
   };
 
   const filteredJobs = jobs.filter((job) => {
-    if (filter === 'ACTIVE') return job.step !== 'FINISHED' && job.step !== 'ERROR';
-    if (filter === 'COMPLETED') return job.step === 'FINISHED';
+    if (filter === 'ACTIVE') return job.progress < 100 && job.step !== 'ERROR';
+    if (filter === 'COMPLETED') return job.progress === 100 || job.step === 'FINISHED';
     return true;
   });
 
   const latestFinishedJob = jobs.find((job) => job.step === 'FINISHED' && job.modelId);
+
 
   return (
     <div className="upload-page">
@@ -278,12 +325,13 @@ export function Upload({ user, onSignedOut }: UploadProps) {
           </div>
         </div>
       </section>
-
       <section className="jobs-section">
         <div className="jobs-header">
           <div>
             <h2>2. Job status (Pipeline view)</h2>
-            <small>{jobs.filter((j) => j.step !== 'FINISHED' && j.step !== 'ERROR').length} active jobs</small>
+            <small>
+              {jobs.filter((j) => j.progress < 100 && j.step !== 'ERROR').length} active jobs
+            </small>
           </div>
 
           <div className="filter-tabs">
@@ -302,75 +350,91 @@ export function Upload({ user, onSignedOut }: UploadProps) {
           )}
         </div>
 
-        <div className="jobs-list">
-          {filteredJobs.length === 0 && (
+        <div className="jobs-table-wrapper">
+          {filteredJobs.length === 0 ? (
             <p className="empty-jobs">
-              No pipeline jobs running yet. Select a folder above to start.
+              {filter === 'COMPLETED'
+                ? 'No completed models yet.'
+                : filter === 'ACTIVE'
+                  ? 'No active pipeline jobs running right now.'
+                  : 'No pipeline jobs running yet. Select a folder above to start.'}
             </p>
-          )}
+          ) : (
+            <table className="jobs-table">
+              <thead>
+                <tr>
+                  <th>Object</th>
+                  <th>Folder</th>
+                  <th>Photos</th>
+                  <th>Status</th>
+                  <th>Date</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredJobs.map((job) => {
+                  const isDone = job.step === 'FINISHED';
+                  const isError = job.step === 'ERROR';
 
-          {filteredJobs.map((job) => {
-            const isDone = job.step === 'FINISHED';
-            const isError = job.step === 'ERROR';
-
-            return (
-              <div
-                key={job.id}
-                className={`job-card ${isDone ? 'job-card--completed' : ''} ${isError ? 'job-card--error' : ''}`}
-              >
-                <div className="job-info">
-                  <div className="job-meta">
-                    {job.id} • {job.photoCount} photos ({job.folderName})
-                  </div>
-                  <strong className="job-title">{job.objectName}</strong>
-                </div>
-
-                <div className="job-progress-wrapper">
-                  <div className="job-status-row">
-                    <span>
-                      {isDone ? (
-                        <strong className="status-badge-done">✓ Model ready to view</strong>
-                      ) : isError ? (
-                        <strong className="status-badge-error">✕ Reconstruction failed</strong>
-                      ) : (
-                        <>
-                          ● <strong>{job.stepLabel}</strong> ({job.step})
-                        </>
-                      )}
-                    </span>
-                    <span>{job.progress}%</span>
-                  </div>
-
-                  <progress
-                    className={isDone ? 'progress-done' : ''}
-                    value={job.progress}
-                    max={100}
-                  />
-
-                  {job.errorMessage && (
-                    <div className="job-error">
-                      Error: {job.errorMessage}
-                    </div>
-                  )}
-                </div>
-
-                <div className="job-actions">
-                  {isDone && job.modelId ? (
-                    <Link
-                      to={`/viewer?model=${encodeURIComponent(job.modelId)}`}
-                      className="btn-show-model"
+                  return (
+                    <tr
+                      key={job.id}
+                      className={`${isDone ? 'row-completed' : ''} ${isError ? 'row-error' : ''}`}
                     >
-                      Show Model
-                    </Link>
-                  ) : (
-                    <span className="job-time">{job.createdAt}</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                      <td>
+                        <strong className="job-title">{job.objectName}</strong>
+                        <div className="job-meta">{job.id}</div>
+                      </td>
+                      <td>{job.folderName}</td>
+                      <td>{job.photoCount}</td>
+                      <td className="col-status">
+                        <div className="job-status-row">
+                          <span>
+                            {isDone ? (
+                              <strong className="status-badge-done">✓ Ready</strong>
+                            ) : isError ? (
+                              <strong className="status-badge-error">✕ Failed</strong>
+                            ) : (
+                              <>● {job.stepLabel}</>
+                            )}
+                          </span>
+                          <span>{job.progress}%</span>
+                        </div>
+
+                        <progress
+                          className={isDone ? 'progress-done' : ''}
+                          value={job.progress}
+                          max={100}
+                        />
+
+                        {job.errorMessage && (
+                          <div className="job-error">
+                            Error: {job.errorMessage}
+                          </div>
+                        )}
+                      </td>
+                      <td className="job-time">{job.createdAt}</td>
+                      <td>
+                        {isDone && job.modelId ? (
+                          <Link
+                            to={`/viewer?model=${encodeURIComponent(job.modelId)}`}
+                            className="btn-show-model"
+                          >
+                            Show Model
+                          </Link>
+                        ) : (
+                          <span className="job-meta">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </div>
       </section>
+
     </div>
   );
 }
