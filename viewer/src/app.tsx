@@ -78,7 +78,7 @@ function Shell() {
 
       <main>
         <Routes>
-          <Route path="/" element={<Gallery />} />
+          <Route path="/" element={<Gallery user={user} />} />
           <Route path="/collection" element={<Navigate to="/" replace />} />
           <Route path="/login" element={<Login onLogin={handleLogin} />} />
           <Route
