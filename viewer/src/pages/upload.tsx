@@ -340,14 +340,6 @@ export function Upload({ user, onSignedOut }: UploadProps) {
             <button type="button" onClick={() => setFilter('COMPLETED')} aria-pressed={filter === 'COMPLETED'}>Completed</button>
           </div>
 
-          {latestFinishedJob && (
-            <Link
-              to={`/viewer?model=${encodeURIComponent(latestFinishedJob.modelId!)}`}
-              className="btn-show-model"
-            >
-              Show Model
-            </Link>
-          )}
         </div>
 
         <div className="jobs-table-wrapper">
