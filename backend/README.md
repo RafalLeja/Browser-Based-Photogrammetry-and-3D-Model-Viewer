@@ -12,7 +12,7 @@ these settings the server stops at start-up and names the missing setting.
 
 Browser-Based-Photogrammetry-and-3D-Model-Viewer/backend/src
 
-uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-exclude "exported_models/" --reload-exclude "thumbnails/"
 
 ## Signing in and uploading
 
