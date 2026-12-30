@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { countText, hintFor, resultText, scaleText, shortcutFor, sizeText } from '../src/pages/viewer-text.ts';
+import { countText, hintFor, listName, loadProblem, resultText, scaleText, shortcutFor, sizeText } from '../src/pages/viewer-text.ts';
 
 const METRES = { scale: 1, unit: 'auto' } as const;
 
@@ -43,6 +43,31 @@ test('a model counts its triangles, a point cloud its points', () => {
   assert.equal(countText({ triangles: 15452, points: 0 }), '15,452 triangles');
   assert.equal(countText({ triangles: 0, points: 1000 }), '1,000 points');
   assert.equal(countText({ triangles: 0, points: 0 }), '0 triangles');
+  assert.equal(countText({ triangles: 1, points: 0 }), '1 triangle');
+  assert.equal(countText({ triangles: 0, points: 1 }), '1 point');
+});
+
+test('a compressed file is explained without the words of the loader', () => {
+  const plain = 'This file is compressed. Save it without Draco, meshopt or KTX2 compression and try again.';
+  assert.equal(loadProblem('THREE.GLTFLoader: No DRACOLoader instance provided.'), plain);
+  assert.equal(loadProblem('THREE.GLTFLoader: setMeshoptDecoder must be called before loading compressed files'), plain);
+  assert.equal(loadProblem('THREE.GLTFLoader: setKTX2Loader must be called before loading KTX2 textures'), plain);
+  assert.equal(loadProblem('Could not load the model.'), 'Could not load the model.');
+});
+
+test('a dropped file is not called by its inner address, and a .gltf with parts gets a way out', () => {
+  assert.equal(loadProblem('Failed to load model "blob:http://localhost:5173/8f3": it has no scene'), 'Failed to load model: it has no scene');
+  assert.equal(
+    loadProblem('Failed to load model "blob:http://localhost:5173/8f3": THREE.GLTFLoader: Failed to load buffer "scene.bin".'),
+    'This file needs other files that were not found. Save it as one .glb file and try again.',
+  );
+});
+
+test('a long name is cut in the middle, so two uploads that begin alike stay apart', () => {
+  assert.equal(listName('A name with exactly thirty-six signs'), 'A name with exactly thirty-six signs');
+  assert.equal(listName('Reconstruction of the Copernicus statue, front'), 'Reconstruction of the… statue, front');
+  assert.equal(listName('Reconstruction of the Copernicus statue, back'), 'Reconstruction of the…s statue, back');
+  assert.doesNotThrow(() => encodeURIComponent(listName('🗿'.repeat(40)))); // No half a character at the cut.
 });
 
 test('the scale line says where the real size comes from', () => {
@@ -76,13 +101,13 @@ test('keys with Ctrl, Cmd or Alt, and typing in a field, are left alone; Esc sti
   const field = (tagName: string, isContentEditable = false) => ({ tagName, isContentEditable }) as unknown as EventTarget;
   assert.equal(key('d', { target: field('INPUT') }), null);
   assert.equal(key('d', { target: field('TEXTAREA') }), null);
-  assert.equal(key('d', { target: field('SELECT') }), null);
   assert.equal(key('d', { target: field('DIV', true) }), null);
   assert.equal(key('Escape', { target: field('INPUT') }), 'escape');
   assert.equal(key('d', { target: field('BUTTON') }), 'distance');
 });
 
-test('sliders, checkboxes and colour fields take no letters, so shortcuts work on them', () => {
+test('lists, sliders, checkboxes and colour fields take no letters, so shortcuts work on them', () => {
+  assert.equal(key('d', { target: { tagName: 'SELECT', type: 'select-one' } as unknown as EventTarget }), 'distance');
   const input = (type: string) => ({ tagName: 'INPUT', type }) as unknown as EventTarget;
   for (const type of ['range', 'checkbox', 'color']) assert.equal(key('d', { target: input(type) }), 'distance', type);
   assert.equal(key('d', { target: input('text') }), null);

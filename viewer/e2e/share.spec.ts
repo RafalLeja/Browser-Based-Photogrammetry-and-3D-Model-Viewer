@@ -198,6 +198,46 @@ test('the view belongs to its model: another one opens in its own default view',
   await expectDefaultView(page);
 });
 
+test('settings of the link that were undone do not come back with a reload', async ({ page }) => {
+  await openShared(page, 'model=box&environment=Outdoor&section=x&exposure=2');
+  await page.getByLabel('Environment', { exact: true }).selectOption('Studio HDR');
+  await page.getByLabel('Cross-section').selectOption('none');
+  await setValue(page.getByLabel('Exposure'), '1.5');
+  await picker(page).selectOption('half');
+  await expect(chip(page)).toContainText('Half a cylinder');
+  // The address says what is on screen, and starting values stay out of it.
+  const params = new URL(page.url()).searchParams;
+  expect([params.get('exposure'), params.has('environment'), params.has('section')]).toEqual(['1.5', false, false]);
+});
+
+for (const path of ['/viewer/', '/Viewer']) {
+  test(`the viewer fills the page at ${path} too`, async ({ page }) => {
+    await page.route('http://localhost:8000/api/models', (route) => route.fulfill({ json: [] }));
+    await page.goto(`${path}?webgl&e2e`);
+    await expect(page.locator('canvas')).toBeVisible();
+    expect((await canvasBox(page)).height).toBeGreaterThan(400);
+  });
+}
+
+test('a link to an upload says when the server is the problem', async ({ page }) => {
+  await page.route('http://localhost:8000/api/models', (route) => route.abort());
+  await page.goto('/viewer?webgl&e2e&model=7');
+  await expect(page.getByRole('status').filter({ hasText: 'The server with the uploads does not answer' })).toHaveText(
+    'The server with the uploads does not answer, so this model cannot be opened. Showing Damaged Helmet.',
+    { timeout: 15_000 },
+  );
+});
+
+test('a link to an upload opens although the server is slow', async ({ page }) => {
+  await serveFixtures(page);
+  await page.route('http://localhost:8000/api/models', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await route.fulfill({ json: [{ id: 'box', title: 'Box', modelUrl: '/e2e-fixtures/box.glb' }] });
+  });
+  await page.goto('/viewer?webgl&e2e&model=box');
+  await expect(chip(page)).toContainText('12 triangles', { timeout: 15_000 });
+});
+
 test('an unknown model does not get the view of the link', async ({ page }) => {
   await openShared(page, 'model=nope&camera=0_0.25_1_0_0.25_0_1.78');
   await expect(page.getByRole('status').filter({ hasText: 'No model called “nope”' })).toBeVisible();

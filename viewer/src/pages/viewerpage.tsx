@@ -4,9 +4,9 @@ import { useSearchParams } from 'react-router-dom';
 import { createViewer, parseLength, scaleFromKnownLength } from '../index';
 import type { EnvironmentOptions, LengthUnit, ModelInfo, Pin, RendererBackend, Units, Vec3, Viewer } from '../index';
 import { MODELS, MODELS_LIST } from '../data/models';
-import { linkParams, sceneFrom, viewFrom, type EnvironmentName, type SceneSettings } from './viewer-link';
+import { linkParams, putScene, sceneFrom, viewFrom, type EnvironmentName, type SceneSettings } from './viewer-link';
 import {
-  CopyLink, Dock, ErrorCard, HelpDialog, LoadingBar, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab,
+  CopyLink, Dock, ErrorCard, HelpDialog, LoadingBar, LostCard, MeasureTab, ModelChip, ModelPicker, Notice, Panel, PinsTab, SceneTab,
   TourCard, pinTitle, type Entry, type PinItem, type Tab,
 } from './viewer-parts';
 import { countText, hintFor, scaleText, shortcutFor, sizeText, type Result, type Shortcut, type Tool } from './viewer-text';
@@ -29,23 +29,31 @@ const COLMAP_UP: Vec3 = [0, -1, 0];
 /** Phones get the panel as a bottom sheet, closed at the start. */
 const PHONE = '(max-width: 720px)';
 
+const PANEL_BUTTON = '[aria-controls="vp-panel"]';
+
+/** How long the first model waits for the lighting file, and for the backend when the address names no model. */
+const PATIENCE_MS = 5000;
+
+/** A backend that is off refuses at once. One that reconstructs on the same computer can take long to answer. */
+const BACKEND_PATIENCE_MS = 20_000;
+
 interface ApiModel {
   id: string | number;
-  title: string;
+  title: string | null;
   modelUrl: string;
 }
 
-/** The curators' uploads; none when the backend is not running or does not answer. */
-async function fetchUploads(): Promise<Entry[]> {
+/** The curators' uploads; null when the backend is not running or does not answer. */
+async function fetchUploads(): Promise<Entry[] | null> {
   try {
-    const response = await fetch('http://localhost:8000/api/models', { signal: AbortSignal.timeout(5000) });
-    if (!response.ok) return [];
+    const response = await fetch('http://localhost:8000/api/models', { signal: AbortSignal.timeout(BACKEND_PATIENCE_MS) });
+    if (!response.ok) return null;
     const models: ApiModel[] = await response.json();
     // Pipeline scans have no real size until calibrated with a known length.
-    return models.map((model) => ({ id: String(model.id), title: model.title, url: model.modelUrl, options: { unitScale: null } }));
+    return models.map((model) => ({ id: String(model.id), title: model.title ?? 'Untitled', url: model.modelUrl, options: { unitScale: null } }));
   } catch (error) {
     console.warn('Could not fetch models from the backend, showing the samples only:', error);
-    return [];
+    return null;
   }
 }
 
@@ -77,6 +85,7 @@ export function ViewerPage() {
   const helpRef = useRef<HTMLDialogElement>(null);
   const viewerRef = useRef<Viewer | null>(null);
   const lastId = useRef(0); // For result and pin ids: never reused.
+  const wanted = useRef<Entry | null>(null); // The newest choice, also one made before the viewer was there.
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [backend, setBackend] = useState<RendererBackend | null>(null);
@@ -87,6 +96,7 @@ export function ViewerPage() {
   const [units, setUnits] = useState<Units>({ scale: 1, unit: 'auto' });
   const [loading, setLoading] = useState<{ percent: number | null } | null>({ percent: null }); // From the start.
   const [error, setError] = useState<{ message: string; httpStatus?: number } | null>(null);
+  const [lost, setLost] = useState(false); // The graphics card is gone.
   const [notice, setNotice] = useState('');
   const [tool, setTool] = useState<Tool>('move');
   const [clicks, setClicks] = useState(0); // Of the measurement in progress.
@@ -106,9 +116,10 @@ export function ViewerPage() {
 
   // Uses refs and state setters only, so the first render's copy (in the effects below) is enough.
   function open(entry: Entry, message = '') {
-    const viewer = viewerRef.current;
-    if (!viewer) return;
+    wanted.current = entry;
     setOpening(entry);
+    const viewer = viewerRef.current;
+    if (!viewer) return; // The start opens it, as soon as the viewer is there.
     setError(null);
     setNotice(message);
     setLoading({ percent: null });
@@ -120,20 +131,25 @@ export function ViewerPage() {
         setOpening(null);
         if (entry.view) viewer.setView(entry.view);
       })
-      // Failures arrive through the "error" event; a load replaced by a newer one shows nothing.
-      .catch(() => {})
+      // The "error" event has shown most failures by now; a load replaced by a newer one shows nothing.
+      .catch((cause: Error) => {
+        if (cause.name === 'AbortError') return;
+        setError((shown) => shown ?? { message: cause.message });
+        setLoading(null);
+      })
       // A .glb carries its textures inside, so nothing needs the object URL once the load settled.
       .finally(() => entry.file && URL.revokeObjectURL(url));
   }
 
-  function openFile(file: File) {
+  async function openFile(file: File) {
     if (!/\.(glb|gltf|ply)$/i.test(file.name)) {
       setNotice(`“${file.name}” can't be opened. Use a .glb, .gltf or .ply file.`);
       return;
     }
-    // A blob: URL has no extension, so the file name gives the format. A .ply comes from our
-    // COLMAP pipeline, so it is turned the right way up. A dropped file's real size is unknown.
-    const options = /\.ply$/i.test(file.name)
+    // The file itself tells its format: the pipeline writes a GLB under any name it is given. A PLY
+    // comes from COLMAP, so it is turned the right way up. A dropped file's real size is unknown.
+    const start = await file.slice(0, 3).text().catch(() => ''); // A folder has no text. The load reports it.
+    const options = start === 'ply'
       ? { format: 'ply' as const, up: COLMAP_UP, unitScale: null }
       : { format: 'gltf' as const, unitScale: null };
     open({ id: '', title: file.name, url: '', options, file });
@@ -148,7 +164,7 @@ export function ViewerPage() {
 
     async function start() {
       const fromApi = fetchUploads(); // The backend answers while the viewer starts.
-      void fromApi.then(setUploads);
+      void fromApi.then((models) => setUploads(models ?? []));
       const created = await createViewer(stage, { forceWebGL: searchParams.has('webgl'), environment: { preset: 'none' } });
       if (disposed) {
         created.dispose(); // The page was left while the viewer was starting.
@@ -175,6 +191,7 @@ export function ViewerPage() {
         created.setPins([]);
       });
       created.on('error', ({ code, message, httpStatus }) => {
+        if (code === 'device-lost') return setLost(true);
         if (code !== 'load') return setNotice(message);
         setError({ message, httpStatus });
         setLoading(null);
@@ -211,21 +228,31 @@ export function ViewerPage() {
         created.focusPin(id);
       });
 
-      // Light first, so the model never shows up dark. Without the file it still opens.
+      viewerRef.current = created; // From here on the page's controls work, also while the light downloads.
+      if (wanted.current) open(wanted.current);
+
+      // Light first, so the model does not show up dark. Without the file it still opens, late or not at all.
       let problem = '';
-      await applyScene(created, scene, ENVIRONMENTS[scene.environment]).catch((cause: Error) => {
+      const light = applyScene(created, scene, ENVIRONMENTS[scene.environment]).catch((cause: Error) => {
         problem = cause.message;
+        setScene((now) => ({ ...now, environment: 'None' })); // What is on: choosing the file again tries again.
       });
+      const patience = new Promise<null>((resolve) => setTimeout(resolve, PATIENCE_MS, null));
+      await Promise.race([light, patience]);
       const isRequested = (model: Entry) => model.id === requested;
       // The samples do not wait for the backend.
-      const found = Object.values(MODELS).find(isRequested) ?? (await fromApi).find(isRequested);
+      const found = Object.values(MODELS).find(isRequested) ?? (await fromApi)?.find(isRequested);
       // The view in the address belongs to the model it names.
-      const entry = found ? { ...found, view: viewFrom(searchParams) } : ((await fromApi)[0] ?? MODELS_LIST[0]);
+      const uploads = found ? null : await (requested ? fromApi : Promise.race([fromApi, patience]));
+      const entry = found ? { ...found, view: viewFrom(searchParams) } : (uploads?.[0] ?? MODELS_LIST[0]);
+      if (requested && !found) {
+        const reason = uploads ? `No model called “${requested}”.` : 'The server with the uploads does not answer, so this model cannot be opened.';
+        problem = `${reason} Showing ${entry.title}.`;
+      }
       if (disposed) return;
-      viewerRef.current = created;
       // The end-to-end tests drive the viewer through this handle: dev server or ?e2e only.
       if (import.meta.env.DEV || searchParams.has('e2e')) (window as { __viewer?: Viewer }).__viewer = created;
-      open(entry, requested !== null && !found ? `No model called “${requested}”. Showing ${entry.title}.` : problem);
+      if (!wanted.current) open(entry, problem); // Unless another model was chosen in the meantime.
     }
 
     start().catch((cause: unknown) => {
@@ -247,20 +274,26 @@ export function ViewerPage() {
   }, []);
 
   useEffect(() => {
-    // Without preventDefault on both events the browser opens a dropped file itself and leaves
-    // the page, also when the drop misses the stage.
+    // Without preventDefault on both events the browser opens a dropped file or link itself and
+    // leaves the page, also when the drop misses the stage. Dragged text is left to the text fields,
+    // the only inputs without a type.
+    const hasFile = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true;
+    const isForField = (event: DragEvent) =>
+      !hasFile(event) && event.target instanceof Element && event.target.matches('textarea, input:enabled:not([type])');
     function onDragOver(event: DragEvent) {
+      if (isForField(event)) return;
       event.preventDefault();
-      if (event.dataTransfer?.types.includes('Files')) setDragging(true);
+      setDragging(hasFile(event));
     }
     function onDragLeave(event: DragEvent) {
       if (event.relatedTarget === null) setDragging(false); // Left the window.
     }
     function onDrop(event: DragEvent) {
+      if (isForField(event)) return;
       event.preventDefault();
       setDragging(false);
       const file = event.dataTransfer?.files[0];
-      if (file) openFile(file);
+      if (file) void openFile(file);
     }
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragleave', onDragLeave);
@@ -281,29 +314,34 @@ export function ViewerPage() {
     if (next === 'move' || next === 'pin') viewer.enableMeasure(false);
     else viewer.enableMeasure(true, next);
     setTool(next);
-    setClicks(0);
     // The panel shows where the tool's results go.
     if (next === 'pin') setTab('pins');
     else if (next !== 'move') setTab('measure');
   }
 
   function run(action: Shortcut) {
+    switch (action) {
+      case 'fullscreen': {
+        const request = document.fullscreenElement ? document.exitFullscreen() : rootRef.current!.requestFullscreen();
+        return void request.catch(() => setNotice('Fullscreen is not available in this window.'));
+      }
+      case 'panel':
+        // A panel that closes with the focus in it would take the focus along.
+        if (document.activeElement?.closest('.vp-panel')) document.querySelector<HTMLElement>(PANEL_BUTTON)?.focus();
+        return setPanelOpen(!panelOpen);
+      case 'help':
+        helpRef.current?.showModal();
+        // The focus goes to Close at the very end, and a low window would show that end first.
+        return helpRef.current?.scrollTo(0, 0);
+    }
     const viewer = viewerRef.current;
-    if (!viewer) return;
+    if (!viewer) return; // The rest needs the 3D view.
     switch (action) {
       case 'reset':
         return viewer.resetView();
       case 'turn':
         viewer.setAutoRotate(!turning);
         return setTurning(!turning);
-      case 'fullscreen': {
-        const request = document.fullscreenElement ? document.exitFullscreen() : rootRef.current!.requestFullscreen();
-        return void request.catch(() => setNotice('Full screen is not available in this window.'));
-      }
-      case 'panel':
-        return setPanelOpen(!panelOpen);
-      case 'help':
-        return helpRef.current?.showModal();
       case 'escape':
         if (touring) return endTour();
         if (clicks > 0 && tool !== 'move' && tool !== 'pin') {
@@ -321,11 +359,11 @@ export function ViewerPage() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       // The help dialog handles its own keys: Esc closes it and leaves the tool alone.
-      if (event.repeat || helpRef.current?.open) return;
+      if (helpRef.current?.open) return;
       const action = shortcutFor(event);
       if (!action) return;
-      event.preventDefault();
-      run(action);
+      event.preventDefault(); // Also while a key is held down, or a list that has the focus would search with it.
+      if (!event.repeat) run(action);
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -337,6 +375,7 @@ export function ViewerPage() {
     setSearchParams((params) => {
       params.set('model', id);
       params.delete('camera'); // The view in a link belongs to the model it was made for.
+      putScene(params, scene); // The light and the cut stay on screen, as they are now.
       return params;
     }, { replace: true });
     open(entry);
@@ -356,7 +395,10 @@ export function ViewerPage() {
     if (!viewer) return;
     const next = { ...scene, ...change };
     setScene(next);
-    applyScene(viewer, next, change.environment && ENVIRONMENTS[change.environment]).catch(() => {}); // Shown through the "error" event.
+    applyScene(viewer, next, change.environment && ENVIRONMENTS[change.environment]).catch(() => {
+      // Shown through the "error" event. The old light is still on, so the list goes back to it.
+      setScene((now) => ({ ...now, environment: scene.environment }));
+    });
   }
 
   async function copyLink() {
@@ -441,7 +483,7 @@ export function ViewerPage() {
   function startTour() {
     chooseTool('move');
     if (turning) run('turn'); // The camera rests at each pin.
-    if (window.matchMedia(PHONE).matches) setPanelOpen(false); // The sheet covers half of the model.
+    if (window.matchMedia(PHONE).matches) setPanelOpen(false); // The sheet takes half of the height.
     setTouring(true);
     goToPin(pins[0].id);
   }
@@ -449,10 +491,11 @@ export function ViewerPage() {
   function endTour() {
     const hadFocus = document.activeElement?.closest('.vp-tour');
     flushSync(() => setTouring(false));
-    if (hadFocus) document.getElementById('vp-start-tour')?.focus(); // The card and its buttons are gone.
+    // The card and its buttons are gone, and the start button may be out of reach.
+    if (hadFocus) document.querySelector<HTMLElement>(panelOpen && tab === 'pins' ? '#vp-start-tour' : PANEL_BUTTON)?.focus();
   }
 
-  const shown = current ?? opening;
+  const shown = current ?? (loading || error ? opening : null); // Without a viewer nothing opens.
   const stop = touring ? pins.findIndex((pin) => pin.id === selectedPin) : -1;
 
   return (
@@ -468,7 +511,8 @@ export function ViewerPage() {
       {stop >= 0 && <TourCard pins={pins} stop={stop} onGo={goToPin} onEnd={endTour} />}
       <Notice text={notice} onDismiss={() => setNotice('')} />
       {loading && <LoadingBar percent={loading.percent} />}
-      {error && (
+      {lost && <LostCard />}
+      {error && !lost && (
         <ErrorCard
           message={error.message}
           httpStatus={error.httpStatus}

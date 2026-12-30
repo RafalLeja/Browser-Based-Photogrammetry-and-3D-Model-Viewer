@@ -7,7 +7,7 @@ import {
   TrashIcon, TurnIcon,
 } from './viewer-icons';
 import { ENVIRONMENT_NAMES, SCENE_MAX, type EnvironmentName, type SceneSettings } from './viewer-link';
-import { resultText, type Result, type Shortcut, type Tool } from './viewer-text';
+import { listName, loadProblem, resultText, type Result, type Shortcut, type Tool } from './viewer-text';
 
 /** A model the page can open: from the samples, the backend, or a dropped file. */
 export interface Entry {
@@ -27,7 +27,7 @@ export type Tab = 'scene' | 'measure' | 'pins';
 export function ModelChip(props: { title: string; count: string | null; size: string | null; backend: RendererBackend | null }) {
   const { title, count, size, backend } = props;
   return (
-    <div className="vp-chip vp-glass" data-testid="model-chip">
+    <div className="vp-chip vp-glass" data-testid="model-chip" aria-live="polite">
       <strong className="vp-chip-title">{title}</strong>
       {count && <span className="vp-chip-count">{count}</span>}
       {size && <span className="vp-chip-size">{size}</span>}
@@ -146,12 +146,25 @@ export function ErrorCard({ message, httpStatus, onRetry, onChoose }: ErrorCardP
   return (
     <div className="vp-error vp-glass" role="alert">
       <h2>Could not open this model</h2>
-      <p>{message}</p>
+      <p>{loadProblem(message)}</p>
       {httpStatus !== undefined && <p>HTTP {httpStatus}</p>}
       <div className="vp-error-actions">
         <button type="button" className="vp-btn vp-btn--primary" onClick={onRetry}>Try again</button>
         <button type="button" className="vp-btn" onClick={onChoose}>Choose another model</button>
         <Link to="/" className="vp-link">Back to the gallery</Link>
+      </div>
+    </div>
+  );
+}
+
+/** three cannot draw again after the browser or the driver took the graphics card away. */
+export function LostCard() {
+  return (
+    <div className="vp-error vp-glass" role="alert">
+      <h2>The 3D view has stopped</h2>
+      <p>The browser took the graphics card away from this page. Reload the page to go on.</p>
+      <div className="vp-error-actions">
+        <button type="button" className="vp-btn vp-btn--primary" onClick={() => location.reload()}>Reload the page</button>
       </div>
     </div>
   );
@@ -183,14 +196,14 @@ interface ModelPickerProps {
 export function ModelPicker({ ref, current, uploads, samples, onPick }: ModelPickerProps) {
   const value = current?.id ?? '';
   const listed = [...uploads, ...samples].some((model) => model.id === value);
-  const options = (models: Entry[]) => models.map((model) => <option key={model.id} value={model.id}>{model.title}</option>);
+  const options = (models: Entry[]) => models.map((model) => <option key={model.id} value={model.id}>{listName(model.title)}</option>);
   return (
     <div className="vp-field">
       <label htmlFor="vp-model">Model</label>
       <select id="vp-model" ref={ref} value={value} onChange={(event) => onPick(event.target.value)}>
         {/* A dropped file or a test model is not in the lists; it shows as the current choice. */}
         {!listed && <option value={value} disabled>{current ? 'Other file' : 'Choose a model'}</option>}
-        {uploads.length > 0 && <optgroup label="Your uploads">{options(uploads)}</optgroup>}
+        {uploads.length > 0 && <optgroup label="Uploads">{options(uploads)}</optgroup>}
         <optgroup label="Samples">{options(samples)}</optgroup>
       </select>
     </div>
@@ -275,7 +288,7 @@ const HELP: [string, string, string][] = [
   ['Cancel a measurement, stop the tool, or end the tour', '', 'Esc'],
   ['Reset view', '', 'R'],
   ['Auto-turn', '', 'T'],
-  ['Full screen', '', 'F'],
+  ['Fullscreen', '', 'F'],
   ['Show or hide the panel', '', 'I'],
   ['This help', '', '?'],
 ];
@@ -325,13 +338,26 @@ interface RangeProps {
 }
 
 function Range({ id, label, max, value, onChange }: RangeProps) {
+  // On Android a finger that scrolls the panel moves the slider under it first. Then the browser cancels the press.
+  const before = useRef(value);
   return (
     <div className="vp-field">
       <div className="vp-range-head">
         <label htmlFor={id}>{label}</label>
-        <output id={`${id}-value`} htmlFor={id}>{value.toFixed(2)}</output>
+        {/* Not live: a screen reader reads the slider itself. */}
+        <output id={`${id}-value`} htmlFor={id} aria-live="off">{value.toFixed(2)}</output>
       </div>
-      <input id={id} type="range" min={0} max={max} step={0.01} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={max}
+        step={0.01}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        onPointerDown={() => { before.current = value; }}
+        onPointerCancel={() => onChange(before.current)}
+      />
     </div>
   );
 }
@@ -440,13 +466,15 @@ export function MeasureTab(props: MeasureTabProps) {
         </select>
         {noScale && <p id="vp-unit-note" className="vp-note">Set the real size first</p>}
       </div>
-      {results.length === 0 ? (
-        <p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>
-      ) : (
-        <ol className="vp-results" aria-label="Measurements">
-          {results.map((result) => <li key={result.id}>{resultText(result, units)}</li>)}
-        </ol>
-      )}
+      <div aria-live="polite">
+        {results.length === 0 ? (
+          <p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>
+        ) : (
+          <ol className="vp-results" aria-label="Measurements">
+            {results.map((result) => <li key={result.id}>{resultText(result, units)}</li>)}
+          </ol>
+        )}
+      </div>
       <form
         className="vp-card"
         onSubmit={(event) => {
@@ -469,7 +497,7 @@ export function MeasureTab(props: MeasureTabProps) {
           />
           <button type="submit" className="vp-btn vp-btn--primary" disabled={!canCalibrate}>Apply</button>
         </div>
-        {realLengthError && <p id="vp-real-length-error" className="vp-field-error">{realLengthError}</p>}
+        {realLengthError && <p id="vp-real-length-error" className="vp-field-error" role="alert">{realLengthError}</p>}
       </form>
       <button type="button" className="vp-btn" disabled={results.length === 0} onClick={onClear}>Clear all</button>
     </div>
@@ -564,7 +592,8 @@ export function TourCard({ pins, stop, onGo, onEnd }: TourCardProps) {
   return (
     <section className="vp-tour vp-glass" aria-label="Guided tour">
       <div id="vp-tour-text" className="vp-tour-text" aria-live="polite">
-        <p className="vp-note">Pin {stop + 1} of {pins.length}</p>
+        {/* One text, not four: a browser that translates the page would keep the old number. */}
+        <p className="vp-note">{`Pin ${stop + 1} of ${pins.length}`}</p>
         <h2>{pinTitle(pin)}</h2>
         {pin.text.trim() && <p>{pin.text}</p>}
       </div>

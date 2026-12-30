@@ -65,7 +65,7 @@ test('a view of a small model far from the origin of its file is not blurred', (
 test('an address without a view, or with a broken one, has no view', () => {
   assert.equal(viewFrom(read('model=eagle')), undefined);
   const broken = [
-    '', '_', '1_2_3', '1_2_3_4_5_6', '1_2_3_4_5_6_7_8', '1__3_4_5_6_1', '1_2_3_4_5_6_', 'a_b_c_d_e_f_g',
+    '', '_', ' _ _ _ _ _ _1', '1_2_3', '1_2_3_4_5_6', '1_2_3_4_5_6_7_8', '1__3_4_5_6_1', '1_2_3_4_5_6_', 'a_b_c_d_e_f_g',
     '1_2_NaN_4_5_6_1', '1_2_Infinity_4_5_6_1', '1_2_3_4_5_6_0', '1_2_3_4_5_6_-1', '1,2,3,4,5,6,1',
   ];
   for (const camera of broken) assert.equal(viewFrom(new URLSearchParams({ camera })), undefined, `camera=${camera}`);
@@ -75,7 +75,7 @@ test('a setting that makes no sense keeps its starting value, the others still c
   const nonsense: Record<string, string[]> = {
     environment: ['', 'Mars', 'outdoor', 'constructor'],
     showBackground: ['', 'yes', '1'],
-    environmentStrength: ['', '-0.1', '3.01', 'much', 'NaN', 'Infinity'],
+    environmentStrength: ['', ' ', '-0.1', '3.01', 'much', 'NaN', 'Infinity'],
     exposure: ['', '-1', '99', '1,5'],
     toneMapping: ['', 'Neutral', 'constructor'],
     keyLight: ['', '-1', '5.01'],

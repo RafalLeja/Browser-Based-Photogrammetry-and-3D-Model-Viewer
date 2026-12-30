@@ -50,7 +50,8 @@ async function expectStop(page: Page, index: number, count = STOPS.length) {
   await settle(page);
   const c = centerOf(await canvasBox(page));
   const pin = await toScreen(page, STOPS[index].point);
-  expect(Math.hypot(pin.x - c.x, pin.y - c.y), 'distance of the pin from the middle of the view').toBeLessThan(5);
+  // Firefox and Safari report a click in whole pixels, and the camera then comes about five times closer.
+  expect(Math.hypot(pin.x - c.x, pin.y - c.y), 'distance of the pin from the middle of the view').toBeLessThan(10);
   await expect(pins(page).nth(index)).not.toHaveAttribute('data-occluded');
 }
 
@@ -82,6 +83,23 @@ test('the tour goes through the pins in order, forth and back', async ({ page })
   // The pins and the view stay as the tour left them.
   await expect(pins(page)).toHaveCount(3);
   await expect(pins(page).nth(2)).toHaveAttribute('data-active');
+});
+
+test('the note keeps its line breaks on the card', async ({ page }) => {
+  await openBox(page);
+  await placePins(page, [{ title: 'Front', note: 'First line.\nSecond line.\n\nNew paragraph.', point: [0, 0.25, 0.125] }]);
+  await startButton(page).click();
+  expect(await card(page).innerText()).toContain('First line.\nSecond line.\n\nNew paragraph.');
+});
+
+test('a long title does not push the fields out of the panel', async ({ page }) => {
+  await openBox(page);
+  await placePins(page, [{ title: 'A title that is far too long for one line of the list in the panel '.repeat(3), note: '', point: [0, 0.25, 0.125] }]);
+  const panel = (await page.getByRole('complementary', { name: 'Panel' }).boundingBox())!;
+  for (const field of [startButton(page), page.getByLabel('Title of pin 1'), page.getByRole('button', { name: 'Delete pin 1' })]) {
+    const box = (await field.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
+  }
 });
 
 test('the camera flies between the pins instead of jumping', async ({ page }) => {
@@ -116,6 +134,21 @@ test('the tour works with the keyboard alone', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(card(page)).toHaveCount(0);
   await expect(startButton(page)).toBeFocused();
+});
+
+test('the focus is not lost when the panel closes with it, or when the tour ends with the panel closed', async ({ page }) => {
+  await openBox(page);
+  await placePins(page);
+  const panelButton = page.getByRole('button', { name: 'Panel', exact: true });
+  await startButton(page).focus();
+  await page.keyboard.press('i');
+  await expect(panelButton).toBeFocused();
+  await page.keyboard.press('i');
+  await startButton(page).press('Enter');
+  await expect(inCard(page, 'Next')).toBeFocused();
+  await page.keyboard.press('i');
+  await page.keyboard.press('Escape');
+  await expect(panelButton).toBeFocused();
 });
 
 test('going back to the first pin with the keyboard keeps the focus in the card', async ({ page }) => {
@@ -253,7 +286,21 @@ test('one pin makes a short tour', async ({ page }) => {
 
 const LONG_NOTE = 'This part was repaired twice, and the second repair used another glue. '.repeat(12);
 
-for (const [width, height] of [[1280, 720], [768, 1024], [844, 390], [390, 844], [360, 640]]) {
+for (const [width, height] of [[390, 844], [320, 568], [667, 375]]) {
+  test(`on a phone of ${width} × ${height} the tour goes on above the open sheet`, async ({ page }) => {
+    await openBox(page);
+    await placePins(page, [{ ...STOPS[0], note: LONG_NOTE }]);
+    await page.setViewportSize({ width, height });
+    await startButton(page).click();
+    await tool(page, 'Panel').click();
+    await expect(page.getByRole('complementary', { name: 'Panel' })).toBeVisible();
+    for (const button of [inCard(page, 'Finish'), page.getByRole('tab', { name: 'Scene' }), page.getByRole('tab', { name: 'Pins' })]) {
+      await expectUncovered(button);
+    }
+  });
+}
+
+for (const [width, height] of [[1280, 720], [768, 1024], [844, 390], [740, 280], [683, 310], [390, 844], [360, 640]]) {
   test(`the card fits at ${width} × ${height}, also with a long note`, async ({ page }) => {
     await openBox(page);
     await placePins(page, [{ ...STOPS[0], note: LONG_NOTE }, STOPS[1]]);
@@ -266,7 +313,8 @@ for (const [width, height] of [[1280, 720], [768, 1024], [844, 390], [390, 844],
     await expect(page.getByRole('complementary', { name: 'Panel' })).toBeVisible({ visible: !phone });
 
     await expectUncovered(card(page));
-    await expectUncovered(page.getByTestId('model-chip'));
+    // In a low window the card takes the place of the chip.
+    if (height > 420) await expectUncovered(page.getByTestId('model-chip'));
     await expectUncovered(page.getByRole('toolbar', { name: 'Tools' }));
     const stage = (await page.locator('.vp').boundingBox())!;
     const box = (await card(page).boundingBox())!;
@@ -278,6 +326,7 @@ for (const [width, height] of [[1280, 720], [768, 1024], [844, 390], [390, 844],
     // Next is in reach without scrolling, and the end of the note after scrolling only the text.
     await expectUncovered(inCard(page, 'Next'));
     const text = card(page).locator('[aria-live]');
+    expect((await text.boundingBox())!.height, 'room for the title and a line of the note').toBeGreaterThan(40);
     await text.hover();
     await page.mouse.wheel(0, 5000);
     const bottomOf = async (locator: Locator) => {

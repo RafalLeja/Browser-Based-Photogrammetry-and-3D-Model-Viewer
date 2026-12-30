@@ -47,15 +47,24 @@ export function linkParams(model: string, view: CameraView, scene: SceneSettings
   // Eight digits, as a vertex in the file has seven. Underscores, because an address escapes commas.
   const camera = [...view.position, ...view.target, view.aspect].map((value) => Number(value.toPrecision(8))).join('_');
   const params = new URLSearchParams({ model, camera });
-  for (const key of Object.keys(FIRST_SCENE) as (keyof SceneSettings)[]) {
-    if (scene[key] !== FIRST_SCENE[key]) params.set(key, String(scene[key]));
-  }
+  putScene(params, scene);
   return params;
 }
 
+/** Makes the settings in an address those of `scene`. */
+export function putScene(params: URLSearchParams, scene: SceneSettings): void {
+  for (const key of Object.keys(FIRST_SCENE) as (keyof SceneSettings)[]) {
+    if (scene[key] === FIRST_SCENE[key]) params.delete(key);
+    else params.set(key, String(scene[key]));
+  }
+}
+
+/** Like Number(), but not 0 for a blank text. */
+const number = (text: string) => (text.trim() === '' ? NaN : Number(text));
+
 /** The view in an address, or undefined when there is none or it cannot be read. */
 export function viewFrom(params: URLSearchParams): CameraView | undefined {
-  const numbers = (params.get('camera') ?? '').split('_').map((text) => (text === '' ? NaN : Number(text)));
+  const numbers = (params.get('camera') ?? '').split('_').map(number);
   if (numbers.length !== 7 || !numbers.every(Number.isFinite)) return undefined;
   const [px, py, pz, tx, ty, tz, aspect] = numbers;
   return aspect > 0 ? { position: [px, py, pz], target: [tx, ty, tz], aspect } : undefined;
@@ -65,7 +74,7 @@ export function viewFrom(params: URLSearchParams): CameraView | undefined {
 export function sceneFrom(params: URLSearchParams): SceneSettings {
   const text = (key: keyof SceneSettings) => params.get(key) ?? '';
   const slider = (key: keyof typeof SCENE_MAX) => {
-    const value = Number(text(key) || NaN); // Number('') is 0.
+    const value = number(text(key));
     return value >= 0 && value <= SCENE_MAX[key] ? value : FIRST_SCENE[key];
   };
   return {

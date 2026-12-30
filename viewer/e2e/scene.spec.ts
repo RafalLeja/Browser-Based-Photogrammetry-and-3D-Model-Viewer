@@ -3,7 +3,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec3 } from '../src/types.ts';
 import { boxGlb } from './fixtures.ts';
-import { canvasBox, dropFile, loadFixture, meanColor, openViewer, patchAt, serveFixtures, setValue, toScreen, type Box } from './helpers.ts';
+import {
+  canvasBox, dropFile, fingers, loadFixture, meanColor, openViewer, patchAt, PHONE, serveFixtures, setValue, toScreen, type Box,
+} from './helpers.ts';
 
 type Color = [number, number, number];
 
@@ -103,6 +105,61 @@ test('show background changes the backdrop', async ({ page }) => {
   await expect(page.getByLabel('Show background')).toBeDisabled();
 });
 
+/** Answers the lighting file with `status` once the returned function is called. */
+async function holdLight(page: Page, status = 200): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/hdr/*', async (route) => {
+    await released;
+    await (status === 200 ? route.continue() : route.fulfill({ status }));
+  });
+  return release;
+}
+
+const environment = (page: Page) => page.getByLabel('Environment', { exact: true });
+const notice = (page: Page) => page.locator('p[role=status]'); // A slider's output is a status too.
+
+test('what is set while the lighting file downloads stays set', async ({ page }) => {
+  await openViewer(page);
+  await environment(page).selectOption('Studio');
+  const release = await holdLight(page);
+  await environment(page).selectOption('Studio HDR');
+  await setValue(page.getByLabel('Environment strength'), '2.5');
+  await page.getByLabel('Show background').check();
+  release();
+  await expect.poll(() => page.evaluate(() => {
+    const { scene } = window.__viewer as unknown as { scene: { environmentIntensity: number; background: object | null } };
+    return [scene.background !== null, scene.environmentIntensity];
+  })).toEqual([true, 2.5]);
+});
+
+test('a lighting file that nobody waits for any more fails in silence', async ({ page }) => {
+  await openViewer(page);
+  await environment(page).selectOption('Studio');
+  const release = await holdLight(page, 404);
+  await environment(page).selectOption('Studio HDR');
+  await environment(page).selectOption('Outdoor');
+  const answer = page.waitForResponse('**/hdr/*');
+  release();
+  await answer;
+  await nextFrame(page);
+  await expect(notice(page)).toBeEmpty();
+  await expect(environment(page)).toHaveValue('Outdoor');
+});
+
+test('when the lighting file fails, the list names the light that is on', async ({ page }) => {
+  await openViewer(page);
+  await environment(page).selectOption('Studio');
+  (await holdLight(page, 404))();
+  await environment(page).selectOption('Studio HDR');
+  await expect(notice(page)).toContainText('studio_small_09_1k.hdr');
+  // So choosing Studio HDR again is a change, and tries again.
+  await expect(environment(page)).toHaveValue('Studio');
+  await page.unroute('**/hdr/*');
+  await environment(page).selectOption('Studio HDR');
+  await expect(page.getByLabel('Show background')).toBeEnabled();
+});
+
 test('a darker ground shadow darkens the floor', async ({ page }) => {
   await openBox(page);
   // The contact shadow fades out within about 5 cm of the box, so the patch sits on the floor
@@ -143,6 +200,33 @@ test('shortcuts work right after moving a slider', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Distance', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('a finger that scrolls the panel leaves the slider under it alone', async ({ browser }) => {
+  const context = await browser.newContext(PHONE);
+  const page = await context.newPage();
+  await openBox(page);
+  await page.getByRole('button', { name: 'Panel', exact: true }).click();
+  const slider = page.getByLabel('Exposure');
+  await slider.scrollIntoViewIfNeeded();
+  const scrolled = () => page.getByRole('tabpanel', { name: 'Scene' }).evaluate((panel) => panel.scrollTop);
+  const [before, box] = [await scrolled(), (await slider.boundingBox())!];
+  const touch = await fingers(page);
+  const finger = (up: number) => [{ x: box.x + 0.8 * box.width, y: box.y + box.height / 2 - up, id: 1 }];
+  await touch('touchStart', finger(0));
+  for (let up = 10; up <= 80; up += 10) await touch('touchMove', finger(up));
+  await touch('touchEnd', []);
+  await expect.poll(scrolled).toBeGreaterThan(before);
+  await expect(slider).toHaveValue('1');
+  await context.close();
+});
+
+test('a long name does not make the list of models wider than the screen', async ({ page }) => {
+  const title = 'Ceramic vessel from the museum in Wrocław, photographed on the turntable in December';
+  await openViewer(page, '', [{ id: 'long', title, modelUrl: '/e2e-fixtures/box.glb' }]);
+  // On Linux the open list is as wide as its longest name and stays there, whatever is cut off.
+  const option = page.getByLabel('Model', { exact: true }).locator('option[value=long]');
+  await expect(option).toHaveText('Ceramic vessel from t…le in December');
+});
+
 test('the model picker never merges two models with the same title', async ({ page }) => {
   await serveFixtures(page);
   await openViewer(page, '', [
@@ -150,7 +234,7 @@ test('the model picker never merges two models with the same title', async ({ pa
     { id: 2, title: 'Mug', modelUrl: '/e2e-fixtures/box.glb' },
   ]);
   const picker = page.getByLabel('Model', { exact: true });
-  await expect(picker.locator('optgroup[label="Your uploads"] option')).toHaveText(['Mug', 'Mug']);
+  await expect(picker.locator('optgroup[label="Uploads"] option')).toHaveText(['Mug', 'Mug']);
   await expect(picker.locator('optgroup[label="Samples"] option')).toContainText(['Damaged Helmet']);
   await picker.selectOption('2');
   await expect(picker).toHaveValue('2');
