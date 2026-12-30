@@ -49,6 +49,21 @@ test('a box edge measures its true length', async ({ page }) => {
   expect(near(lengthsIn(text)[0], 0.98, 0.005), text).toBe(true);
 });
 
+test('choosing the tool again goes on with the started measurement', async ({ page }) => {
+  await openBox(page);
+  const hint = page.getByTestId('hint');
+  await tool(page, 'Distance').click();
+  await clickPoint(page, LEFT_FRONT);
+  await expect(hint).toHaveText('Distance: click the second point. Esc cancels.');
+  await page.keyboard.press('d');
+  // The first point is still set, so the next click ends the line, and the hint has to say so.
+  await expect(page.locator('.vw-dot.vw-pending:visible')).not.toHaveCount(0);
+  await expect(hint).toHaveText('Distance: click the second point. Esc cancels.');
+  await clickPoint(page, RIGHT_FRONT);
+  await expect(results(page)).toHaveCount(1);
+  await expect(hint).toHaveText('Distance: click the first point. Esc cancels.');
+});
+
 test('a box corner measures 90 degrees', async ({ page }) => {
   await openBox(page);
   const text = await measure(page, 'Angle', [LEFT_FRONT, RIGHT_FRONT, RIGHT_BACK]);
@@ -152,10 +167,11 @@ test('labels and dots stay on their points as the camera moves', async ({ page }
     const centre = box.x + box.width / 2;
     expect(Math.abs(centre - (a.x + b.x) / 2)).toBeLessThanOrEqual(2);
     await expect(dots).toHaveCount(2);
+    // 3 px, because Firefox and Safari report the click in whole pixels.
     for (const [index, end] of [a, b].entries()) {
       const dot = (await dots.nth(index).boundingBox())!;
-      expect(Math.abs(dot.x + dot.width / 2 - end.x)).toBeLessThanOrEqual(2);
-      expect(Math.abs(dot.y + dot.height / 2 - end.y)).toBeLessThanOrEqual(2);
+      expect(Math.abs(dot.x + dot.width / 2 - end.x)).toBeLessThanOrEqual(3);
+      expect(Math.abs(dot.y + dot.height / 2 - end.y)).toBeLessThanOrEqual(3);
     }
     return centre;
   }

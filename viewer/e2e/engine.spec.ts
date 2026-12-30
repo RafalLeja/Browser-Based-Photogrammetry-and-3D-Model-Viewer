@@ -1,9 +1,9 @@
 // The 3D behaviour of the viewer engine, checked against a box of known size:
 // 1 m wide (x), 0.5 m high (y, standing on y = 0) and 0.25 m deep (z).
 import { expect, test, type Page } from '@playwright/test';
-import type { CameraView, Vec3 } from '../src/types.ts';
+import type { CameraView, Pin, Vec3 } from '../src/types.ts';
 import {
-  camera, canvasBox, centerOf, drag, inside, loadFixture, meanColor, openViewer, patchAt,
+  camera, canvasBox, centerOf, drag, fingers, inside, loadFixture, meanColor, openViewer, patchAt, PHONE,
   serveFixtures, settle, toScreen, type WithCamera,
 } from './helpers.ts';
 
@@ -157,6 +157,24 @@ test('orbiting close to the box cannot pass through it', async ({ page }) => {
   }
   await settle(page);
   expect(insideBox(await camera(page))).toBe(false);
+});
+
+test('close to the model its surface is never cut open', async ({ page }) => {
+  await openBox(page);
+  await zoomIn(page);
+  const c = centerOf(await canvasBox(page));
+  for (const [dx, dy] of [[80, -40], [-60, 60], [120, 20], [-30, -90], [200, 0], [-90, 40], [40, 80], [-160, -30]]) {
+    await drag(page, c, dx, dy);
+    await settle(page);
+    // Nothing in front of the near plane is drawn, so nothing of the box may be there.
+    const { from, plane } = await page.evaluate(() => {
+      const { camera } = window.__viewer as unknown as { camera: import('three').PerspectiveCamera };
+      const points: Vec3[] = [];
+      for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) points.push(camera.position.clone().set(x, y, -1).unproject(camera).toArray());
+      return { from: camera.position.toArray() as Vec3, plane: points };
+    });
+    for (const point of plane) expect(segmentHitsBox(from, point), `after dragging by ${dx}, ${dy}, from ${from}`).toBe(false);
+  }
 });
 
 test('zooming out keeps the model in view', async ({ page }) => {
@@ -315,6 +333,22 @@ test('opening a model does not build its search tree, wherever the camera was', 
   expect(built).toBe(false);
 });
 
+test('a wheel notch against the surface does not turn auto-turn round', async ({ page }) => {
+  await openBox(page);
+  await zoomIn(page);
+  const { x, y } = centerOf(await canvasBox(page));
+  const speeds = await page.evaluate(([clientX, clientY]) => {
+    const { controls } = window.__viewer as unknown as WithControls;
+    window.__viewer.setAutoRotate(true);
+    // All in one go, so that no frame turns the model in between.
+    return Array.from({ length: 20 }, () => {
+      document.querySelector('canvas')!.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, clientX, clientY, cancelable: true }));
+      return controls.autoRotateSpeed;
+    });
+  }, [x, y]);
+  expect(new Set(speeds).size, `speeds ${speeds}`).toBe(1);
+});
+
 test('auto-turn close to the model swings back instead of sticking to it', async ({ page }) => {
   await openBox(page);
   await page.evaluate((pin) => {
@@ -372,6 +406,9 @@ test('loading a model cancels a flight to a pin', async ({ page }) => {
 const getView = (page: Page) => page.evaluate(() => window.__viewer.getView());
 const setView = (page: Page, view: CameraView) => page.evaluate((v) => window.__viewer.setView(v), view);
 
+/** On a phone the open panel takes half of the height, and the canvas would not be tall. */
+const closePanel = (page: Page) => page.getByRole('button', { name: 'Panel', exact: true }).click();
+
 /** Resizes the window and waits until the canvas has followed. */
 async function resize(page: Page, width: number, height: number) {
   await page.setViewportSize({ width, height });
@@ -389,6 +426,26 @@ test('there is no view to save before the first model', async ({ page }) => {
   await setView(page, { position: [9, 9, 9], target: [0, 0, 0], aspect: 1 });
   await expect(page.getByTestId('model-chip')).toContainText('12 triangles');
   expect(apart((await getView(page))!.target, [0, 0.25, 0])).toBeLessThan(1e-6);
+});
+
+test('toScreen is right at once after a load and after setView', async ({ page }) => {
+  await openBox(page);
+  const corner = CORNERS[7];
+  const places = await page.evaluate(async (point) => {
+    const twoFrames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const pairs = [];
+    for (const change of [
+      () => window.__viewer.setView({ position: [0.4, 0.9, 1.6], target: [0, 0.25, 0], aspect: 1 }),
+      () => window.__viewer.load('/e2e-fixtures/half-cylinder.glb'),
+    ]) {
+      await change();
+      const atOnce = window.__viewer.toScreen(point)!;
+      await twoFrames();
+      pairs.push([atOnce, window.__viewer.toScreen(point)!]);
+    }
+    return pairs;
+  }, corner);
+  for (const [atOnce, drawn] of places) expect(gap(atOnce, drawn)).toBeLessThan(0.01);
 });
 
 test('a saved view comes back to the pixel, also during a glide', async ({ page }) => {
@@ -427,6 +484,7 @@ test('a view is kept in the coordinates of the file, not of the screen', async (
 
 test('a view from a wide screen fits a tall one, and the other way round', async ({ page }) => {
   await openBox(page);
+  await closePanel(page);
   // Two corners near the left and right edge of the middle square of a wide canvas.
   const ends: Vec3[] = [[-0.5, 0.25, 0], [0.5, 0.25, 0]];
   const wide: CameraView = { position: [0, 0.25, 1.4], target: [0, 0.25, 0], aspect: 16 / 9 };
@@ -505,6 +563,264 @@ test('every pin placed on the helmet is in plain sight after going to it', async
   expect(hidden, `of ${ids.length} pins`).toEqual([]);
 });
 
+test('a file without a scene is an error, and the model on screen stays', async ({ page }) => {
+  await openBox(page);
+  const errors = await page.evaluate(async () => {
+    const seen: string[] = [];
+    window.__viewer.on('error', ({ code, message }) => seen.push(`${code}: ${message}`));
+    await window.__viewer.load('/e2e-fixtures/no-scene.glb').catch(() => {});
+    return seen;
+  });
+  expect(errors).toEqual(['load: Failed to load model "/e2e-fixtures/no-scene.glb": it has no scene']);
+  expect((await toScreen(page, [0, 0.25, 0])).visible).toBe(true);
+});
+
+test('a part without positions does not stop the drawing', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'no-positions.glb');
+  await zoomIn(page);
+  expect(insideBox(await camera(page))).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+/** Places pins by clicking on these points of the model, or of the canvas where there is no model. */
+async function pinsAt(page: Page, ...points: Vec3[]): Promise<Pick<Pin, 'position' | 'normal'>[]> {
+  await page.evaluate(() => {
+    const placed: unknown[] = ((window as unknown as { placed: unknown[] }).placed = []);
+    window.__viewer.enablePinPlacing(true);
+    window.__viewer.on('pin-place', (pin) => placed.push(pin));
+  });
+  for (const point of points) {
+    const { x, y } = await toScreen(page, point);
+    await page.mouse.click(x, y);
+  }
+  return page.evaluate(() => (window as unknown as { placed: Pick<Pin, 'position' | 'normal'>[] }).placed);
+}
+
+test('lines in a model do not pull clicks away from its surface', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'lines.glb');
+  // The middle of the front, then the air 20 cm above the box.
+  const pins = await pinsAt(page, [0, 0.25, 0.125], [0, 0.7, 0]);
+  expect(pins).toHaveLength(1);
+  expect(apart(pins[0].position, [0, 0.25, 0.125])).toBeLessThan(0.005);
+});
+
+test('on a part that is stretched one way a pin still stands square on the surface', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'high-cylinder.glb');
+  // An ellipse 0.5 wide and 1 high. Its normal at (x, y) runs along (x / 0.5², y / 1²).
+  const [pin] = await pinsAt(page, [0.5 * Math.SQRT1_2, Math.SQRT1_2, 0]);
+  const [x, y, z] = pin.position;
+  const slope = Math.hypot(x / 0.25, y);
+  expect(Math.abs(z)).toBeLessThan(0.01);
+  expect(apart(pin.normal, [x / 0.25 / slope, y / slope, 0])).toBeLessThan(0.03);
+});
+
+test('both places where a model uses the same mesh are searched with its tree', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'twins.glb');
+  await pinsAt(page, [0.6, 0.25, 0.125]);
+  const own = await page.evaluate(() => {
+    const found: boolean[] = [];
+    (window.__viewer as unknown as WithTree).modelRoot.traverse((part) => {
+      if (part.geometry) found.push(Object.hasOwn(part, 'raycast'));
+    });
+    return found;
+  });
+  expect(own).toEqual([true, true]);
+});
+
+test('a part that is drawn elsewhere than its vertices lie is hit where one sees it', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'morph.glb');
+  // Every side of the box is drawn 1 m further out: the front lies at z = 1.125.
+  const pins = await pinsAt(page, [0, 0.25, 1.125]);
+  expect(pins).toHaveLength(1);
+  expect(apart(pins[0].position, [0, 0.25, 1.125])).toBeLessThan(0.01);
+});
+
+test('on a character a pin stands square on the side one sees', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'character.glb');
+  const [pin] = await pinsAt(page, [0.125, 0.25, 0]); // Its front looks to +x.
+  expect(apart(pin.position, [0.125, 0.25, 0])).toBeLessThan(0.005);
+  expect(apart(pin.normal, [1, 0, 0])).toBeLessThan(0.01);
+});
+
+test('a texture that is too large for the graphics card is scaled down', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await page.evaluate(() => {
+    const make = window.createImageBitmap;
+    const open = ((window as unknown as { __open: Set<ImageBitmap> }).__open = new Set<ImageBitmap>());
+    window.createImageBitmap = async (...args: unknown[]) => {
+      const picture = await (make as (...all: unknown[]) => Promise<ImageBitmap>)(...args);
+      open.add(picture);
+      picture.close = () => {
+        open.delete(picture);
+        ImageBitmap.prototype.close.call(picture);
+      };
+      return picture;
+    };
+  });
+  await loadFixture(page, '16k-texture.glb');
+  // The large original is given back at once.
+  expect(await page.evaluate(() => (window as unknown as { __open: Set<ImageBitmap> }).__open.size)).toBe(0);
+  const [red, green] = await meanColor(page, await patchAt(page, [0, 0.25, 0.125]));
+  expect(red).toBeGreaterThan(green + 40);
+  const widths = await page.evaluate(() => {
+    const found: number[] = [];
+    (window.__viewer as unknown as { modelRoot: { traverse(visit: (part: { material?: { map?: { image: { width: number } } } }) => void): void } })
+      .modelRoot.traverse((part) => part.material?.map && found.push(part.material.map.image.width));
+    return found;
+  });
+  expect(widths).toEqual([8192]);
+});
+
+test('a click with a tool does not keep the model from fitting a new window', async ({ page }) => {
+  await openBox(page);
+  await pinsAt(page, [0, 0.25, 0.125]);
+  await resize(page, 390, 844);
+  await settle(page);
+  const canvas = await canvasBox(page);
+  for (const corner of CORNERS) expect(inside(await toScreen(page, corner), canvas), `${corner}`).toBe(true);
+});
+
+test('on a tiny model a pan is kept too when the window changes its size', async ({ page }) => {
+  await serveFixtures(page);
+  await openViewer(page);
+  await loadFixture(page, 'centimetre.glb');
+  await drag(page, centerOf(await canvasBox(page)), 60, 0, 'right'); // About a millimetre in the scene.
+  await settle(page);
+  const target = () => page.evaluate(() => window.__viewer.getView()!.target);
+  const panned = await target();
+  await resize(page, 1000, 720);
+  expect(apart(await target(), panned)).toBeLessThan(2e-5); // settle() takes a glide of 0.01 mm for standing.
+});
+
+test('the model stays in the picture while the window changes its size', async ({ page }) => {
+  await openBox(page);
+  // An observer made later is called later in the same frame: it sees what the browser is about to show.
+  const middle = await page.evaluate(async () => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.vp-stage canvas')!;
+    const copy = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+    const seen: number[] = [];
+    const observer = new ResizeObserver(() => {
+      copy.clearRect(0, 0, 1, 1);
+      copy.drawImage(canvas, canvas.width / 2, canvas.height / 2, 1, 1, 0, 0, 1, 1);
+      seen.push(copy.getImageData(0, 0, 1, 1).data[3]);
+    });
+    observer.observe(canvas.parentElement!);
+    for (let i = 1; i <= 5; i++) {
+      canvas.parentElement!.style.width = `calc(100% - ${10 * i}px)`;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    return seen;
+  });
+  expect(middle.length).toBeGreaterThan(4);
+  expect(Math.min(...middle)).toBe(255);
+});
+
+test('on an upright phone the camera stands further from a pin than on a wide screen', async ({ page }) => {
+  await openBox(page);
+  await closePanel(page);
+  const distances: number[] = [];
+  for (const [width, height] of [[1280, 720], [390, 844]]) {
+    await resize(page, width, height);
+    await page.evaluate((pin) => { window.__viewer.setPins([pin]); window.__viewer.focusPin(pin.id); }, FRONT_PIN);
+    await settle(page);
+    distances.push(apart(await camera(page), FRONT_PIN.position));
+  }
+  expect(distances[1]).toBeGreaterThan(distances[0] * 1.5);
+});
+
+test('a drag that comes back to where it began is no click', async ({ page }) => {
+  await openBox(page);
+  await pinsAt(page);
+  const { x, y } = await toScreen(page, [0, 0.25, 0.125]);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (const dx of [40, 80, 40, 0]) await page.mouse.move(x + dx, y);
+  await page.mouse.up();
+  expect(await page.evaluate(() => (window as unknown as { placed: unknown[] }).placed)).toEqual([]);
+});
+
+test('after Ctrl+A a drag turns the model as before', async ({ page }) => {
+  await openBox(page);
+  const c = centerOf(await canvasBox(page));
+  await page.mouse.click(c.x, c.y);
+  await page.keyboard.press('Control+a');
+  await drag(page, c, 300, 0);
+  await settle(page);
+  const selected = await camera(page);
+  // The same drag from the same place, with nothing selected.
+  await page.evaluate(() => {
+    getSelection()!.removeAllRanges();
+    window.__viewer.resetView();
+  });
+  await settle(page);
+  await drag(page, c, 300, 0);
+  await settle(page);
+  expect(apart(selected, await camera(page))).toBeLessThan(0.05);
+});
+
+test('a pan that ends over the panel does not open the menu of the browser', async ({ page }) => {
+  await openBox(page);
+  // Counts the menus that would open, once every other listener has had its say.
+  await page.evaluate(() => {
+    const counter = window as unknown as { menus: number };
+    counter.menus = 0;
+    window.addEventListener('contextmenu', (event) => setTimeout(() => (counter.menus += event.defaultPrevented ? 0 : 1)));
+  });
+  const menus = () => page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve((window as unknown as { menus: number }).menus), 50)));
+  const c = centerOf(await canvasBox(page));
+  const panel = centerOf((await page.getByRole('complementary', { name: 'Panel' }).boundingBox())!);
+  await page.mouse.move(c.x, c.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(panel.x, panel.y, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  expect(await menus()).toBe(0);
+  // A right click on the panel itself is the browser's business.
+  await page.mouse.click(panel.x, panel.y, { button: 'right' });
+  expect(await menus()).toBe(1);
+});
+
+test('the focus on a pin outside the picture does not shift the others', async ({ page }) => {
+  await openBox(page);
+  await page.evaluate(() => {
+    window.__viewer.setPins([
+      { id: 'near', position: [0, 0.25, 0.125], normal: [0, 0, 1], title: 'Near' },
+      { id: 'far', position: [0.5, 0.25, 0.125], normal: [0, 0, 1], title: 'Far' },
+    ]);
+    window.__viewer.setView({ position: [0, 0.25, 0.4], target: [0, 0.25, 0.125], aspect: 1.5 });
+  });
+  await settle(page);
+  const [near, far] = [page.getByRole('button', { name: 'Pin 1: Near' }), page.getByRole('button', { name: 'Pin 2: Far' })];
+  const picture = await canvasBox(page);
+  expect(inside((await far.boundingBox())!, picture)).toBe(false);
+  await far.focus();
+  await settle(page);
+  const [drawn, wanted] = [centerOf((await near.boundingBox())!), await toScreen(page, [0, 0.25, 0.125])];
+  expect(Math.hypot(drawn.x - wanted.x, drawn.y - wanted.y)).toBeLessThan(1);
+});
+
+test('pins set before the first model wait for it', async ({ page }) => {
+  await serveFixtures(page, 1500);
+  await openViewer(page, '', [{ id: 'box', title: 'Box', modelUrl: '/e2e-fixtures/box.glb' }]);
+  await page.evaluate((pin) => window.__viewer.setPins([pin]), FRONT_PIN);
+  await expect(page.locator('.vw-pin')).toHaveCount(1);
+  await expect(page.locator('.vw-pin')).toBeHidden();
+});
+
 test('studio and outdoor light the model differently from the room', async ({ page }) => {
   const warnings: string[] = [];
   page.on('console', (message) => {
@@ -545,8 +861,92 @@ test('the cursor is a crosshair while a tool waits for clicks', async ({ page })
   expect(await cursor()).toBe('grab');
 });
 
+test('a pin placed with a finger is named next, and the camera stays', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
+  const page = await context.newPage();
+  await openBox(page);
+  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  const before = await camera(page);
+  const { x, y } = await toScreen(page, [0, 0.25, 0.125]);
+  await page.touchscreen.tap(x, y);
+  await expect(page.locator('.vw-pin')).toHaveCount(1);
+  // The browser sends the events of a mouse click after a tap. They must not reach the new pin under the finger.
+  await page.waitForTimeout(500);
+  await expect(page.getByLabel('Title of pin 1')).toBeFocused();
+  expect(apart(await camera(page), before)).toBeLessThan(0.001);
+  await context.close();
+});
+
+test('a tap counts though the finger rolls by 8 px, and a longer way turns the model', async ({ browser }) => {
+  const context = await browser.newContext(PHONE);
+  const page = await context.newPage();
+  await openBox(page);
+  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  const touch = await fingers(page);
+  const slide = async (dx: number) => {
+    const { x, y } = await toScreen(page, [0, 0.25, 0.125]);
+    await touch('touchStart', [{ x, y, id: 1 }]);
+    await touch('touchMove', [{ x: x + dx, y, id: 1 }]);
+    await touch('touchEnd', []);
+    await settle(page);
+  };
+  await slide(20);
+  await expect(page.locator('.vw-pin')).toHaveCount(0);
+  await slide(8);
+  await expect(page.locator('.vw-pin')).toHaveCount(1);
+  await context.close();
+});
+
+test('a drag or a pinch can begin on a pin, and only a click goes to the pin', async ({ browser }) => {
+  const context = await browser.newContext(PHONE);
+  const page = await context.newPage();
+  await openBox(page);
+  await page.evaluate((pin) => {
+    const clicks = ((window as unknown as { clicks: string[] }).clicks = []) as string[];
+    window.__viewer.setPins([pin]);
+    window.__viewer.on('pin-click', ({ id }) => clicks.push(id));
+  }, FRONT_PIN);
+  await settle(page);
+  const clicks = () => page.evaluate(() => (window as unknown as { clicks: string[] }).clicks.length);
+  const pin = page.locator('.vw-pin');
+  const place = async () => centerOf((await pin.boundingBox())!);
+  const away = (position: Vec3) => apart(position, [0, 0.25, 0]); // From the point the camera looks at.
+  const touch = await fingers(page);
+
+  const begin = await camera(page);
+  let { x, y } = await place();
+  await touch('touchStart', [{ x, y, id: 1 }]);
+  for (let step = 1; step <= 5; step++) await touch('touchMove', [{ x: x + step * 10, y, id: 1 }]);
+  await touch('touchEnd', []);
+  await settle(page);
+  const turned = await camera(page);
+  expect(apart(turned, begin)).toBeGreaterThan(0.2);
+  expect(away(turned)).toBeCloseTo(away(begin), 2);
+
+  ({ x, y } = await place());
+  const [thumb, finger] = [{ x, y, id: 1 }, { x: x + 50, y: y - 50, id: 2 }];
+  await touch('touchStart', [thumb]);
+  await touch('touchStart', [thumb, finger]);
+  for (let step = 1; step <= 5; step++) await touch('touchMove', [thumb, { ...finger, x: finger.x + step * 10, y: finger.y - step * 10 }]);
+  await touch('touchEnd', []);
+  await settle(page);
+  const near = await camera(page);
+  expect(away(near)).toBeLessThan(0.8 * away(turned));
+
+  ({ x, y } = await place());
+  await drag(page, { x: x - 40, y }, -80, 0); // drag() takes the middle of the way.
+  await settle(page);
+  expect(apart(await camera(page), near)).toBeGreaterThan(0.2);
+  expect(await clicks()).toBe(0);
+  await pin.click();
+  expect(await clicks()).toBe(1);
+  await pin.press('Enter');
+  expect(await clicks()).toBe(2);
+  await context.close();
+});
+
 test('a pinch is not a click: it places no pin, whichever finger lifts first', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext(PHONE);
   const page = await context.newPage();
   await openBox(page);
   await page.evaluate(() => {
@@ -556,9 +956,7 @@ test('a pinch is not a click: it places no pin, whichever finger lifts first', a
   });
   const placed = () => page.evaluate(() => (window as unknown as { placed: number[] }).placed.length);
   const { x, y } = await toScreen(page, [0, 0.25, 0.125]);
-  const cdp = await context.newCDPSession(page);
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number; id: number }[]) =>
-    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const touch = await fingers(page);
   const still = { x, y, id: 1 };
   const moving = (step: number) => ({ x: x + 60 + step * 16, y: y + 40 + step * 10, id: 2 });
 

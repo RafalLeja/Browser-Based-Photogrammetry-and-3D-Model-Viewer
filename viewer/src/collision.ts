@@ -1,5 +1,6 @@
 // Keeps the camera outside solid models.
 import * as THREE from 'three/webgpu';
+import type { MeshBVH } from 'three-mesh-bvh';
 
 import { firstVisible } from './section.ts';
 
@@ -30,4 +31,26 @@ export function crossesSurface(
   const hit = firstVisible(raycaster, meshes, cut, false) !== null;
   raycaster.far = far;
   return hit;
+}
+
+/**
+ * From `point` to the nearest surface of the meshes in `trees`, in world units, or `limit` when none
+ * is nearer: a limit saves most of the work in a model of many parts. On a part that is stretched
+ * more one way than another the distance comes out too small, never too large. The meshes' matrices
+ * must be up to date, and the part that a cut took away counts too.
+ */
+export function distanceToSurface(trees: Map<THREE.Mesh, MeshBVH>, point: THREE.Vector3, limit = Infinity): number {
+  let nearest = limit;
+  const inverse = new THREE.Matrix4();
+  const scale = new THREE.Vector3();
+  for (const [{ matrixWorld }, tree] of trees) {
+    inverse.copy(matrixWorld).invert();
+    // How much longer a length can be inside the part. The first is right where a parent stretches a turned
+    // part, the second where the part itself is both turned and stretched.
+    const stretch = Math.max(inverse.getMaxScaleOnAxis(), 1 / Math.min(...scale.setFromMatrixScale(matrixWorld)));
+    if (stretch === Infinity) continue; // Scaled to nothing, the usual way to hide a part.
+    const found = tree.closestPointToPoint(point.clone().applyMatrix4(inverse), undefined, 0, nearest * stretch);
+    if (found) nearest = Math.min(nearest, found.distance / stretch);
+  }
+  return nearest;
 }

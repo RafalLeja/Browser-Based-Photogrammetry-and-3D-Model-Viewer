@@ -2,7 +2,10 @@
 // runs on the dev server or with ?e2e, so tests can project known 3D points to the screen.
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { LoadOptions, ModelInfo, ScreenPoint, Vec3, Viewer } from '../src/types.ts';
-import { boxGlb, halfCylinderGlb, panelGlb, pointsPly, pyramidPly, slotGlb } from './fixtures.ts';
+import {
+  boxGlb, characterGlb, halfCylinderGlb, linesGlb, morphGlb, noPositionsGlb, noSceneGlb, panelGlb, pointsPly,
+  pyramidPly, slotGlb, texturedGlb, twinsGlb,
+} from './fixtures.ts';
 
 declare global {
   interface Window {
@@ -23,10 +26,19 @@ export interface Box {
 const FIXTURES: Record<string, () => Buffer> = {
   'box.glb': () => boxGlb(),
   'half-cylinder.glb': () => halfCylinderGlb(),
+  '16k-texture.glb': () => texturedGlb(16384, [200, 30, 30]),
+  'centimetre.glb': () => boxGlb(0.01, 0.005, 0.0025),
+  'character.glb': () => characterGlb(),
+  'high-cylinder.glb': () => halfCylinderGlb(0.5, 1, 128, 2),
+  'lines.glb': () => linesGlb(),
+  'morph.glb': () => morphGlb(),
+  'no-positions.glb': () => noPositionsGlb(),
+  'no-scene.glb': () => noSceneGlb(),
   'pyramid.ply': () => Buffer.from(pyramidPly()),
   'panel.glb': () => panelGlb(),
   'points.ply': () => Buffer.from(pointsPly()),
   'slot.glb': () => slotGlb(),
+  'twins.glb': () => twinsGlb(),
 };
 
 /** Opens the viewer page on WebGL 2, with the backend's model list answered by `apiModels`. */
@@ -96,7 +108,16 @@ export async function drag(
   await page.mouse.up({ button });
 }
 
-/** Resolves once the camera has not moved for 10 frames (damping and flights have ended), 5 s at most. */
+export const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+
+/** Real touches. A start or a move names every finger that is down; an end names those that lift, or none for all. */
+export async function fingers(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  return (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number; id: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+}
+
+/** Resolves once the camera has not moved for 10 frames (damping and flights have ended), 15 s at most. */
 export async function settle(page: Page): Promise<void> {
   await page.evaluate(
     () =>
@@ -110,7 +131,7 @@ export async function settle(page: Page): Promise<void> {
           const now = `${x.toFixed(5)} ${y.toFixed(5)} ${z.toFixed(5)}`;
           still = now === last ? still + 1 : 0;
           last = now;
-          if (still >= 10 || performance.now() - begin > 5000) resolve();
+          if (still >= 10 || performance.now() - begin > 15_000) resolve();
           else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
@@ -130,7 +151,8 @@ export async function meanColor(page: Page, clip: Box): Promise<[number, number,
   const png = (await page.screenshot({ clip })).toString('base64');
   return page.evaluate(async (data) => {
     const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
-    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+    const { width, height } = bitmap;
+    const context = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')!;
     context.drawImage(bitmap, 0, 0);
     const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
     const sum = [0, 0, 0];
@@ -166,7 +188,8 @@ export async function dropFile(page: Page, name: string, bytes: Buffer) {
 /** Passes once nothing lies over the element, checked at 45 places inside it. */
 export async function expectUncovered(element: Locator): Promise<void> {
   await expect(async () => {
-    const covers = await element.evaluate((node) => {
+    const covers = await element.evaluate((node: HTMLElement) => {
+      node.style.pointerEvents = 'auto'; // elementFromPoint looks through text that lets clicks pass.
       const { left, top, width, height } = node.getBoundingClientRect();
       const found = new Set<string>();
       for (let i = 1; i < 10; i++) {
@@ -176,6 +199,7 @@ export async function expectUncovered(element: Locator): Promise<void> {
           else if (!node.contains(hit)) found.add(`<${hit.tagName.toLowerCase()} class="${hit.getAttribute('class') ?? ''}">`);
         }
       }
+      node.style.pointerEvents = '';
       return [...found];
     });
     expect(covers, 'elements over it').toEqual([]);

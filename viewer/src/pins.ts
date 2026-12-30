@@ -19,8 +19,9 @@ const STYLE_ID = 'vw-pin-styles';
 
 // :where() keeps specificity at zero, so any page rule wins over these defaults. Centring uses
 // transform, not margin: a page reset such as * { margin: 0 } would move every pin off its point.
+// Clip, not only hidden: the focus on a pin outside the picture would scroll all pins off their points.
 const DEFAULT_CSS = `
-:where(.vw-pins){position:absolute;inset:0;pointer-events:none;overflow:hidden}
+:where(.vw-pins){position:absolute;inset:0;pointer-events:none;touch-action:none;overflow:hidden;overflow:clip}
 :where(.vw-pin){position:absolute;width:28px;height:28px;transform:translate(-50%,-50%);padding:0;border:2px solid #fff;border-radius:50%;background:rgba(20,20,22,.85);color:#fff;font:600 12px/24px system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;cursor:pointer;pointer-events:auto;transition:transform .15s ease,opacity .2s ease}
 :where(.vw-pin:hover),:where(.vw-pin[data-active]){transform:translate(-50%,-50%) scale(1.15);background:#0071e3}
 :where(.vw-pin[data-occluded]){opacity:.35}
@@ -46,15 +47,25 @@ export class PinLayer {
     if (getComputedStyle(container).position === 'static') container.style.position = 'relative';
     this.root.className = 'vw-pins';
     container.append(this.root);
+    let press = { x: 0, y: 0 };
     this.root.addEventListener('click', (event) => {
       const pin = (event.target as HTMLElement).closest<HTMLButtonElement>('.vw-pin');
-      if (pin?.dataset.id) onClick(pin.dataset.id);
+      // A drag that began on the pin ends with a click too. The keyboard's click (detail 0) has no press.
+      const dragged = event.detail > 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12;
+      if (pin?.dataset.id && !dragged) onClick(pin.dataset.id);
     });
-    // The pins lie over the canvas, so they pass the wheel on: zooming works over a pin too.
+    // The pins lie over the canvas, so they pass the wheel and the fingers on: zooming and turning work over a pin too.
     this.root.addEventListener('wheel', (event) => {
       event.preventDefault(); // Without it a trackpad pinch would zoom the page as well.
       canvas.dispatchEvent(new WheelEvent(event.type, event));
     }, { passive: false });
+    this.root.addEventListener('pointerdown', (event) => {
+      press = { x: event.clientX, y: event.clientY };
+      canvas.dispatchEvent(new PointerEvent(event.type, event));
+      // The controls have just taken the pointer for the canvas, and the pin would get no click.
+      (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    });
+    this.root.addEventListener('pointercancel', (event) => canvas.dispatchEvent(new PointerEvent(event.type, event)));
   }
 
   /** Creates or removes buttons so they match `pins`, numbered in list order. */
@@ -72,6 +83,7 @@ export class PinLayer {
         button.type = 'button';
         button.className = 'vw-pin';
         button.dataset.id = pin.id;
+        button.hidden = true; // Until render() knows its place: before the first model there is none.
         this.root.append(button);
         this.buttons.set(pin.id, button);
       }

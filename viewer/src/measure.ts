@@ -52,9 +52,12 @@ const PER_METRE: Record<Fixed, number> = { m: 1, cm: 100, mm: 1000 };
  */
 export function formatLength(metres: number, trueScale = true, unit: LengthUnit = 'auto'): string {
   if (!Number.isFinite(metres)) return '–';
-  // toPrecision writes 1234 as "1.23e+3"; whole units are precise enough from 1000 up.
-  if (!trueScale) return `${Math.abs(metres) >= 1000 ? Math.round(metres) : metres.toPrecision(3)} units`;
   const abs = Math.abs(metres);
+  if (!trueScale) {
+    // toPrecision writes 1234 as "1.23e+3", and 999.5 as "1.00e+3"; from there up whole units are
+    // precise enough. Two points at one height differ by a rounding error such as 1.11e-16.
+    return `${abs >= 999.5 ? Math.round(metres) : abs < 1e-6 ? '0.00' : metres.toPrecision(3)} units`;
+  }
   const u: Fixed = unit !== 'auto' ? unit : abs < 0.01 ? 'mm' : abs < 1 ? 'cm' : 'm';
   // Metres chosen by hand keep millimetres; chosen by size, centimetres are enough.
   const digits = u === 'm' ? (unit === 'auto' ? 2 : 3) : 1;

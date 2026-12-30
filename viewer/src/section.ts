@@ -49,7 +49,7 @@ export function fillCut(root: THREE.Object3D, on: boolean): void {
  * The first thing the ray meets on what `cut` has left of the objects: a surface, or the cut face,
  * which has no `hit`. A ray through the cut-away part starts to count at the plane. If it then
  * meets the back of a surface, it was inside the model at the plane, so it ends on the cut face.
- * The materials must show both sides, as fillCut() makes them. Restores the raycaster's range.
+ * The materials must show both sides, as fillCut() makes them. Leaves the raycaster as it was.
  */
 export function firstVisible(
   raycaster: THREE.Raycaster,
@@ -68,22 +68,37 @@ export function firstVisible(
     else if (height < 0) return null;
   }
   const throughCut = enters > near;
-  raycaster.near = enters;
-  // The surface that tells whether the ray ends on the cut face can lie past the range.
-  raycaster.far = throughCut ? Infinity : leaves;
+  // The ray starts where it counts, and its end is checked afterwards: the search trees take a range
+  // wrong where a turned part lies in a stretched one (three-mesh-bvh 0.9). The surface that tells
+  // whether the ray ends on the cut face can lie past the range anyway.
+  const origin = ray.origin.clone();
+  ray.at(enters, ray.origin);
+  raycaster.near = 0;
+  raycaster.far = Infinity;
   const hit = raycaster.intersectObjects(objects, recursive)[0];
+  ray.origin.copy(origin);
   raycaster.near = near;
   raycaster.far = far;
   if (!hit) return null;
+  hit.distance += enters;
   if (throughCut && fromBehind(hit, ray.direction)) {
     return enters <= far ? { point: ray.at(enters, new THREE.Vector3()), hit: null } : null;
   }
-  return hit.distance <= far ? { point: hit.point, hit } : null;
+  return hit.distance <= (throughCut ? far : leaves) ? { point: hit.point, hit } : null;
 }
 
 /** True when a ray in this direction met the back of a surface. Points and lines have none. */
-function fromBehind({ object, face }: THREE.Intersection, direction: THREE.Vector3): boolean {
-  if (!face) return false;
+function fromBehind(hit: THREE.Intersection, direction: THREE.Vector3): boolean {
+  if (!hit.face) return false;
   // Compared in the object's own space: a mirrored object keeps its sides there.
-  return direction.clone().transformDirection(object.matrixWorld.clone().invert()).dot(face.normal) > 0;
+  return direction.clone().transformDirection(matrixOf(hit).invert()).dot(hit.face.normal) > 0;
+}
+
+/** Where the thing that was hit stands. Of many copies in one object, three names only the object. */
+export function matrixOf({ object, instanceId }: THREE.Intersection): THREE.Matrix4 {
+  const world = object.matrixWorld.clone();
+  if (instanceId === undefined) return world;
+  const copy = new THREE.Matrix4();
+  (object as THREE.InstancedMesh).getMatrixAt(instanceId, copy);
+  return world.multiply(copy);
 }

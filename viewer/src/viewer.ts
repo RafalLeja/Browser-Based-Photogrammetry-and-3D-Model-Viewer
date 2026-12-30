@@ -1,24 +1,23 @@
-// One of the files that import three (with model.ts, shadow.ts, collision.ts, section.ts and
-// environments.ts). The frontend talks only to the public API in types.ts, so it never depends
+// One of the files that import three (with model.ts, shadow.ts, collision.ts, section.ts, surface.ts
+// and environments.ts). The frontend talks only to the public API in types.ts, so it never depends
 // on Three.js types.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
+import { MeshBVH } from 'three-mesh-bvh';
 
-import { crossesSurface } from './collision';
+import { crossesSurface, distanceToSurface } from './collision';
 import { disposeScene, outdoorScene, studioScene } from './environments';
 import { Emitter } from './events';
 import { fitDistance } from './framing';
 import { abortError, httpStatusOf, isAbortError, modelFormat, progressPayload } from './loading';
 import { angleAt, distance, formatAngle, formatModelLength, heightAndRun, pathLength } from './measure';
-import { disposeModel, measureModel, orientUp, plyObject, prepareModel } from './model';
+import { disposeModel, measureModel, orientUp, plyObject, posed, prepareModel } from './model';
 import { Overlay, type MeasureView } from './overlay';
 import { PinLayer, flightPoint, viewDirections, type PinView } from './pins';
-import { fillCut, firstVisible, sectionPlane } from './section';
+import { fillCut, firstVisible, matrixOf, sectionPlane } from './section';
 import { ContactShadow } from './shadow';
 import { surfacePath } from './surface';
 import type {
@@ -52,8 +51,9 @@ const SURFACE_SAMPLES = 64;
 /** A surface path longer than the straight line by this share is shown beside it. */
 const SURFACE_SHOWN_ABOVE = 0.01;
 
-/** A press and release closer than this many CSS pixels is a click, not a drag. */
+/** A press and release closer than this many CSS pixels is a click, not a drag. A fingertip rolls further than a mouse. */
 const CLICK_SLOP = 5;
+const TAP_SLOP = 12;
 
 /** How long the camera takes to fly to a pin, and how much longer per radian it turns. */
 const FLIGHT_MS = 600;
@@ -70,8 +70,6 @@ const PIN_CLEARANCE = 0.005;
 
 /** From the model's centre towards the camera: front-right and a little above. */
 const DEFAULT_VIEW_DIRECTION = new THREE.Vector3(1, 0.6, 1).normalize();
-
-type BvhGeometry = THREE.BufferGeometry & { boundsTree?: MeshBVH };
 
 const TONE_MAPPING: Record<ToneMappingName, THREE.ToneMapping> = {
   neutral: THREE.NeutralToneMapping,
@@ -94,7 +92,9 @@ export async function createViewer(
   // Asking the browser for a GPU device is asynchronous, so the renderer is not usable
   // until init() resolves. PMREMGenerator throws if it runs before this point.
   // If WebGPU is unavailable, init() also switches to the WebGL 2 backend here.
-  await renderer.init();
+  await renderer.init().catch((cause: unknown) => {
+    throw new Error('this browser offers neither WebGPU nor WebGL 2', { cause });
+  });
 
   const viewer = new ViewerImpl(container, renderer);
   try {
@@ -178,6 +178,10 @@ class ViewerImpl implements Viewer {
   private readonly targetBefore = new THREE.Vector3();
   private readonly move = new THREE.Line3();
   private readonly closest = new THREE.Vector3();
+  /** The search tree of each mesh, from ensureBvh() on. */
+  private readonly trees = new Map<THREE.Mesh, MeshBVH>();
+  /** Where the camera was when the near plane was last fitted. */
+  private readonly fittedAt = new THREE.Vector3();
   private disposed = false;
   /** Belongs to the newest load(). Aborting it cancels that download. */
   private loadManager: THREE.LoadingManager | null = null;
@@ -246,39 +250,64 @@ class ViewerImpl implements Viewer {
       this.cameraBefore.copy(this.camera.position);
       this.targetBefore.copy(this.controls.target);
       const changed = update(deltaTime);
+      // Only input and jumps come without a time. A press alone, such as a click with a tool, moves
+      // nothing. `changed` leaves out moves of less than a millimetre, which are large on a tiny model.
+      const moved = this.camera.position.distanceTo(this.cameraBefore) + this.controls.target.distanceTo(this.targetBefore);
+      if (typeof deltaTime !== 'number' && this.modelSphere && moved > this.modelSphere.radius / 1e6) this.userMovedCamera = true;
       // Every move counts, even one too small for `changed`: a glide's tail adds up. A flight is
       // planned around the model, so only the user's own moves are checked.
       if (!this.flight && this.entersModel(this.cameraBefore, this.camera.position)) {
         // Auto-turn swings back the other way instead of pushing against the model. The sign tells
-        // which way this move went round the target.
+        // which way this move went round the target. Only a frame, which has a deltaTime, turns by
+        // itself: a refused wheel notch is no reason to swing back.
         const view = this.cameraBefore.clone().sub(this.targetBefore);
         const turned = view.cross(this.camera.position.clone().sub(this.controls.target)).y;
-        if (turned !== 0) this.controls.autoRotateSpeed = Math.sign(turned) * Math.abs(this.controls.autoRotateSpeed);
+        if (turned !== 0 && typeof deltaTime === 'number') {
+          this.controls.autoRotateSpeed = Math.sign(turned) * Math.abs(this.controls.autoRotateSpeed);
+        }
         this.camera.position.copy(this.cameraBefore);
         this.controls.target.copy(this.targetBefore);
         this.camera.lookAt(this.controls.target);
       }
+      this.fitNearPlane();
       return changed;
     };
     // 'start' fires on the first pointer or wheel input of a gesture.
     this.controls.addEventListener('start', () => {
-      this.userMovedCamera = true;
       this.flight = null; // The user takes over from a flight to a pin.
     });
 
+    // After Ctrl+A the browser would drag the selected page away instead of turning the model.
+    const signal = this.listeners.signal;
+    canvas.addEventListener('dragstart', (event) => event.preventDefault(), { signal });
+
     // The controls turn the camera on a drag, so only a click without dragging sets a point or
     // places a pin. A second finger (not primary) makes the touch a pinch, which is no click either.
-    const signal = this.listeners.signal;
     let down: { x: number; y: number } | null = null;
+    let placed = false;
     canvas.addEventListener('pointerdown', (event) => {
       down = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+      // The controls keep the browser's menu off the canvas, but a pan can end over the page's own panels.
+      if (event.button === 2) window.addEventListener('contextmenu', (menu) => menu.preventDefault(), { signal, once: true });
     }, { signal });
+    const endClickIfDragged = (event: PointerEvent) => {
+      const slop = event.pointerType === 'touch' ? TAP_SLOP : CLICK_SLOP;
+      if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) >= slop) down = null;
+    };
+    // On the way too: a drag can end where it began.
+    canvas.addEventListener('pointermove', endClickIfDragged, { signal });
     canvas.addEventListener('pointerup', (event) => {
-      const click = down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < CLICK_SLOP;
+      endClickIfDragged(event);
       // With both on, the measure tool takes the click.
-      if (click && this.measureEnabled) this.addMeasurePoint(event);
-      else if (click && this.placingPins) this.placePin(event);
+      if (down && this.measureEnabled) this.addMeasurePoint(event);
+      else if (down && this.placingPins) placed = this.placePin(event);
       down = null;
+    }, { signal });
+    // After a tap the browser sends the events of a mouse click as well, which would hit the pin that
+    // has just appeared under the finger.
+    canvas.addEventListener('touchend', (event) => {
+      if (placed) event.preventDefault();
+      placed = false;
     }, { signal });
 
     // Created after init() and reused, because it holds its own GPU resources.
@@ -303,8 +332,17 @@ class ViewerImpl implements Viewer {
         this.placeCamera(this.camera.position.clone().sub(this.controls.target).normalize());
       }
     };
+    const draw = () => {
+      renderer.render(this.scene, this.camera);
+      this.renderMeasures();
+      this.renderPins();
+    };
     resize();
-    this.resizeObserver = new ResizeObserver(resize);
+    // A new size empties the canvas, and the frame is already drawn when an observer hears of it.
+    this.resizeObserver = new ResizeObserver(() => {
+      resize();
+      draw();
+    });
     this.resizeObserver.observe(container);
 
     // Damping needs controls.update() every frame.
@@ -316,9 +354,7 @@ class ViewerImpl implements Viewer {
       this.timer.update(time);
       this.flyStep();
       this.controls.update(this.timer.getDelta());
-      renderer.render(this.scene, this.camera);
-      this.renderMeasures();
-      this.renderPins();
+      draw();
     });
   }
 
@@ -331,7 +367,8 @@ class ViewerImpl implements Viewer {
     this.loadManager = manager;
 
     const format = options?.format ?? modelFormat(url);
-    const loader = format === 'ply' ? new PLYLoader(manager) : new GLTFLoader(manager);
+    const loader =
+      format === 'ply' ? new THREE.FileLoader(manager).setResponseType('arraybuffer') : new GLTFLoader(manager);
     if (options?.headers) loader.setRequestHeader(options.headers);
     if (options?.withCredentials) loader.setWithCredentials(true);
 
@@ -342,9 +379,10 @@ class ViewerImpl implements Viewer {
     let model: THREE.Object3D;
     try {
       model =
-        loader instanceof PLYLoader
-          ? plyObject(await loader.loadAsync(url, onProgress))
-          : (await loader.loadAsync(url, onProgress)).scene;
+        loader instanceof GLTFLoader
+          ? (await loader.loadAsync(url, onProgress)).scene
+          : plyObject((await loader.loadAsync(url, onProgress)) as ArrayBuffer);
+      if (!model) throw new Error('it has no scene'); // glTF allows that: a file with parts for others.
     } catch (cause) {
       // Replaced by a newer load() or by dispose(). Not an error for the page: no "error" event.
       if (this.loadManager !== manager) throw abortError(url);
@@ -381,6 +419,7 @@ class ViewerImpl implements Viewer {
     // The old model is removed only now, so a failed load keeps the current model on screen.
     disposeModel(this.modelRoot);
     this.modelRoot.clear();
+    this.trees.clear();
 
     // The model is not recentred or rescaled: pins are stored in model space and the
     // ruler needs true scale. The camera moves to the model instead.
@@ -489,9 +528,14 @@ class ViewerImpl implements Viewer {
   async setEnvironment(options: EnvironmentOptions): Promise<void> {
     if (this.disposed) throw new Error('[viewer] setEnvironment() called after dispose()');
 
+    // Now, not after the download: they can change again while it runs.
+    if (options.intensity !== undefined) this.scene.environmentIntensity = options.intensity;
+    if (options.showBackground !== undefined) this.showBackground = options.showBackground;
+
+    let request: number | null = null; // Of a download.
     try {
       if (options.hdrUrl !== undefined) {
-        const request = ++this.envRequest;
+        request = ++this.envRequest;
         const equirect = await new HDRLoader().loadAsync(options.hdrUrl);
         if (request !== this.envRequest) {
           equirect.dispose(); // A newer environment or dispose() won while this downloaded.
@@ -506,11 +550,10 @@ class ViewerImpl implements Viewer {
         this.applyPreset(options.preset);
       }
     } catch (cause) {
+      if (request !== null && request !== this.envRequest) return; // Nobody waits for this file any more.
       throw this.fail('environment', `Failed to set environment "${options.hdrUrl ?? options.preset}"`, cause);
     }
 
-    if (options.intensity !== undefined) this.scene.environmentIntensity = options.intensity;
-    if (options.showBackground !== undefined) this.showBackground = options.showBackground;
     this.scene.background = this.showBackground && this.equirect ? this.equirect : null;
   }
 
@@ -642,10 +685,8 @@ class ViewerImpl implements Viewer {
 
     const distance = fitDistance(radius, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect);
 
-    // Scaling near and far with the model keeps depth precision usable for any model size.
-    // near comes from the radius, not the distance: a narrow container moves the camera back,
-    // and a near plane taken from that distance could cut into the model when zooming in.
-    this.camera.near = radius / 100;
+    // Scaling far with the model, and near in fitNearPlane(), keeps depth precision usable for any
+    // model size.
     this.camera.far = distance * 100;
     this.camera.updateProjectionMatrix();
 
@@ -746,14 +787,17 @@ class ViewerImpl implements Viewer {
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    // Point clouds are drawn 1 px wide, so a click counts within 0.5% of the model's size.
-    this.raycaster.params.Points.threshold = (this.modelSphere?.radius ?? 1) * 0.005;
+    // Points and lines are drawn 1 px wide, so a click counts within 0.5% of the model's size.
+    const reach = (this.modelSphere?.radius ?? 1) * 0.005;
+    this.raycaster.params.Points.threshold = reach;
+    this.raycaster.params.Line.threshold = reach;
     const seen = firstVisible(this.raycaster, [this.modelRoot], this.cut);
     if (!seen) return null;
     const { point, hit } = seen;
     if (!hit) return { point, normal: null, onCut: true };
     const local = hit.normal ?? hit.face?.normal;
-    const normal = local ? local.clone().transformDirection(hit.object.matrixWorld) : null;
+    // The normal matrix keeps it square to the surface where a part is stretched more one way.
+    const normal = local ? local.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(matrixOf(hit))) : null;
     // A double-sided scan can be hit on its inner face; the tape lies on the side we look at.
     if (normal && normal.dot(this.raycaster.ray.direction) > 0) normal.negate();
     return { point, normal, onCut: false };
@@ -803,7 +847,7 @@ class ViewerImpl implements Viewer {
       up = first.normal.clone().add(second.normal);
       if (up.lengthSq() < 0.25) up = this.camera.position.clone().sub(first.point.clone().lerp(second.point, 0.5));
     }
-    const path = up && surfacePath(this.modelRoot, first.point, second.point, up, SURFACE_SAMPLES);
+    const path = up && surfacePath(this.modelRoot, first.point, second.point, up, SURFACE_SAMPLES, this.cut);
     const surface = path ? pathLength(path.map(local)) : null;
     // The straight line is always drawn; the path over the surface only where it is longer.
     const shown = path && surface !== null && surface > length * (1 + SURFACE_SHOWN_ABOVE);
@@ -836,23 +880,44 @@ class ViewerImpl implements Viewer {
   toScreen(point: Vec3): ScreenPoint | null {
     const model = this.modelRoot.children[0];
     if (!model) return null;
-    model.updateWorldMatrix(true, false); // Right after load() nothing has been drawn yet.
+    // Right after load() or setView() nothing has been drawn yet.
+    model.updateWorldMatrix(true, false);
+    this.camera.updateMatrixWorld();
     return this.project(model.localToWorld(new THREE.Vector3(...point)));
   }
 
   /** True when moving the camera from `from` to `to` would touch the model's surface. */
   private entersModel(from: THREE.Vector3, to: THREE.Vector3): boolean {
     if (!this.modelSphere) return false;
-    // Twice the near plane, so the surface is never cut open by it.
-    const margin = this.camera.near * 2;
+    const { center, radius } = this.modelSphere;
+    const margin = radius / 50; // How close the camera gets to a surface ahead of it.
     // A move that stays clear of the bounding sphere cannot touch the model: no raycast, and
     // no BVH build for a big scan until the camera really comes close.
-    const { center, radius } = this.modelSphere;
     if (this.move.set(from, to).closestPointToPoint(center, true, this.closest).distanceTo(center) > radius + margin) {
       return false;
     }
     this.ensureBvh();
     return crossesSurface(this.modelRoot, from, to, margin, this.raycaster, this.cut);
+  }
+
+  /**
+   * Moves the near plane in where the camera is close to the surface, for example after sliding
+   * along it, so that it never cuts the surface open. Elsewhere it stays further out, which keeps
+   * the depth precision.
+   */
+  private fitNearPlane(): void {
+    if (!this.modelSphere || this.fittedAt.equals(this.camera.position)) return;
+    this.fittedAt.copy(this.camera.position);
+    const { center, radius } = this.modelSphere;
+    let near = radius / 100;
+    if (this.camera.position.distanceTo(center) < radius + near * 2) {
+      this.ensureBvh();
+      // Half the way, because the corners of the near plane are further from the camera than its middle.
+      near = THREE.MathUtils.clamp(distanceToSurface(this.trees, this.camera.position, near * 2) / 2, radius / 1e5, near);
+    }
+    if (near === this.camera.near) return;
+    this.camera.near = near;
+    this.camera.updateProjectionMatrix();
   }
 
   /** Cuts the model on screen as the section says, or shows all of it, and draws its shadow. */
@@ -890,12 +955,13 @@ class ViewerImpl implements Viewer {
     };
   }
 
-  private placePin(event: PointerEvent): void {
+  /** True when the click hit a place for a pin. */
+  private placePin(event: PointerEvent): boolean {
     const hit = this.pick(event);
     const model = this.modelRoot.children[0];
     // A click beside the model places nothing. On the face of a cut a pin would end up inside the
     // model once the cut is gone.
-    if (!hit || !model || hit.onCut) return;
+    if (!hit || !model || hit.onCut) return false;
     // A point cloud has no surface normal, so its pins face the camera.
     const normal = hit.normal ?? this.raycaster.ray.direction.clone().negate();
     // In the file's own coordinates, so a pin saved today still fits the model after any up.
@@ -904,6 +970,7 @@ class ViewerImpl implements Viewer {
       position: toVec3(model.worldToLocal(hit.point.clone())),
       normal: toVec3(normal.transformDirection(inverse)),
     });
+    return true;
   }
 
   /**
@@ -914,11 +981,13 @@ class ViewerImpl implements Viewer {
   // shortcut: the tree is built on the main thread (1.7 s once for the 3.2M-triangle eagle); move it to three-mesh-bvh's GenerateMeshBVHWorker if that pause matters.
   private ensureBvh(): void {
     this.modelRoot.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      const geometry = object.geometry as BvhGeometry;
-      if (geometry.boundsTree) return;
-      geometry.boundsTree = new MeshBVH(geometry);
-      object.raycast = acceleratedRaycast;
+      if (!(object instanceof THREE.Mesh) || this.trees.has(object)) return;
+      if (!object.geometry.attributes.position) return; // Allowed in a glTF file: it draws nothing.
+      if (object instanceof THREE.InstancedMesh) return; // three's own raycast knows where the copies are.
+      const geometry = posed(object) as THREE.BufferGeometry & { boundsTree?: MeshBVH };
+      const tree = (geometry.boundsTree ??= new MeshBVH(geometry)); // Two meshes can share one geometry.
+      this.trees.set(object, tree);
+      object.raycast = (raycaster, hits) => void tree.raycastObject3D(object, raycaster, hits);
     });
   }
 
@@ -927,7 +996,9 @@ class ViewerImpl implements Viewer {
     const view = this.camera.position.clone().sub(this.controls.target);
     const directions = viewDirections(toVec3(normal), toVec3(view)).map((direction) => new THREE.Vector3(...direction));
     const at = (direction: THREE.Vector3, distance: number) => pin.clone().addScaledVector(direction, distance);
-    const distance = radius * 0.6; // Close enough to read the detail, three times the closest zoom.
+    // Close enough to read the detail, three times the closest zoom. A narrow window needs more room.
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const distance = (radius * 0.6 * fitDistance(1, fov, this.camera.aspect)) / fitDistance(1, fov, 1);
     // Checked both ways, as thin surfaces are often drawn from one side only: nothing hides the pin
     // from the camera, and the way out to the camera does not lead into something solid.
     const clear = directions.find((direction) => {
@@ -993,7 +1064,10 @@ class ViewerImpl implements Viewer {
 
   /** Reports a failure to listeners and returns the Error the caller should reject with. */
   private fail(code: ViewerErrorCode, message: string, cause: unknown): Error {
-    const reason = cause instanceof Error ? `: ${cause.message}` : '';
+    // The loaders stumble over a damaged file: past the end of its bytes, or in its JSON.
+    const damaged = cause instanceof RangeError || cause instanceof SyntaxError;
+    const text = damaged ? 'the file is damaged, not complete, or not a 3D model' : cause instanceof Error && cause.message;
+    const reason = text ? `: ${text}` : '';
     const fullMessage = `${message}${reason}`;
     this.emitter.emit('error', { code, message: fullMessage, httpStatus: httpStatusOf(cause), cause });
     return new Error(fullMessage, { cause });

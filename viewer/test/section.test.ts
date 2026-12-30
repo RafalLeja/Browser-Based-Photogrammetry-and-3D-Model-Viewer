@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import * as THREE from 'three/webgpu';
+import { MeshBVH } from 'three-mesh-bvh';
 
 import { crossesSurface } from '../src/collision.ts';
 import { fillCut, firstVisible, sectionPlane } from '../src/section.ts';
@@ -93,6 +94,29 @@ test('a mirrored part of a model has a cut face too', () => {
   assert.deepEqual(look(model(mirrored), v(3, 0, 0), v(-1, 0, 0), LEFT_HALF), { point: [0, 0, 0], onCut: true });
 });
 
+test('a turned copy has a cut face too', () => {
+  const copies = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 1);
+  copies.setMatrixAt(0, new THREE.Matrix4().makeRotationY(Math.PI));
+  assert.deepEqual(look(model(copies), v(3, 0, 0), v(-1, 0, 0), LEFT_HALF), { point: [0, 0, 0], onCut: true });
+});
+
+test('a turned part in a stretched one is met where it is, also with its search tree', () => {
+  const turned = box(1);
+  turned.rotation.y = Math.PI / 4;
+  const stretched = new THREE.Group().add(turned);
+  stretched.scale.set(1, 1, 0.4);
+  const root = model(stretched);
+  const tree = new MeshBVH(turned.geometry);
+  turned.raycast = (raycaster, hits) => void tree.raycastObject3D(turned, raycaster, hits);
+  // The front edges run from x = 0, z = 0.28 to x = 0.71, z = 0. Along the ray, x and z change alike.
+  const slope = v(-1, 0, -0.2).normalize();
+  assert.deepEqual(look(root, v(3, 0, 0.6), slope, LEFT_HALF), { point: [0, 0, 0], onCut: true });
+  // Just before the surface, just behind it, and far behind it.
+  const [from, at] = [v(0.3, 0, 3), 0.4 * (Math.SQRT1_2 - 0.3)];
+  const crosses = (z: number) => crossesSurface(root, from, v(0.3, 0, z), 0, new THREE.Raycaster());
+  assert.deepEqual([crosses(at + 0.01), crosses(at - 0.01), crosses(-3)], [false, true, true]);
+});
+
 test('the cut-away points of a point cloud are not in the way', () => {
   const geometry = new THREE.BufferGeometry().setFromPoints([v(1, 0, 0), v(-1, 0, 0), v(-2, 0, 0)]);
   const cloud = model(new THREE.Points(geometry, new THREE.PointsMaterial()));
@@ -103,7 +127,7 @@ test('the cut-away points of a point cloud are not in the way', () => {
 test('looking along a cut leaves the range of the raycaster as it was', () => {
   const raycaster = new THREE.Raycaster(v(3, 0, 0), v(-1, 0, 0), 0.5, 42);
   firstVisible(raycaster, [model(box(1))], LEFT_HALF);
-  assert.deepEqual([raycaster.near, raycaster.far], [0.5, 42]);
+  assert.deepEqual([raycaster.near, raycaster.far, raycaster.ray.origin], [0.5, 42, v(3, 0, 0)]);
 });
 
 test('the camera may go where the model is cut away, but not through the cut face', () => {
