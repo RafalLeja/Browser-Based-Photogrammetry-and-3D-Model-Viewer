@@ -310,4 +310,5 @@ viewer/
 ## Asset credits
 
 - **DamagedHelmet:** © 2018 ctxwing, [CC BY 4.0 International](https://creativecommons.org/licenses/by/4.0/legalcode). Based on an earlier model © 2016 theblueturtle_, [CC BY-NC 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/legalcode) (non-commercial use only; this is coursework). Source: [KhronosGroup/glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/DamagedHelmet).
+- **Eagle:** reconstructed from the photographs of the example project "Eagle statue" of [PIX4D](https://support.pix4d.com/hc/en-us/articles/360000235126), courtesy of PIX4D / pix4d.com. The photographs may only be used for personal or professional training.
 - **studio_small_09 HDRI:** [Poly Haven](https://polyhaven.com/a/studio_small_09), CC0.
