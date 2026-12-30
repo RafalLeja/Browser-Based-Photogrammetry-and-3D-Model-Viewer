@@ -306,9 +306,6 @@ export function Upload({ user, onSignedOut }: UploadProps) {
     return true;
   });
 
-  const latestFinishedJob = jobs.find((job) => job.step === 'FINISHED' && job.modelId);
-
-
   return (
     <div className="upload-page">
       <header className="upload-header">
