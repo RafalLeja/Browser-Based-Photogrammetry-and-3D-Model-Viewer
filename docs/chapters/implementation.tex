@@ -1,4 +1,104 @@
 \section{Implementation}
+\label{sec:implementation}
 
-Thorough implementation description along with deployment information (installation/deployment steps + hardware/software requirements)
+\subsection{Architecture}
 
+The system has three parts of our own:
+
+\begin{itemize}
+    \item \textbf{The web pages with the viewer} (\texttt{viewer/}) are written in TypeScript and run in the browser. The server is not asked while somebody turns or measures a model.
+    \item \textbf{The backend} (\texttt{backend/}) is a Python program. It knows the accounts and the models, takes the photographs, starts the pipeline and reports its progress.
+    \item \textbf{The pipeline} (\texttt{photogrammetry-lib/}) is a Python library that turns a folder of photographs into a GLB file (Section~\ref{sec:pipeline}). It knows nothing about the web, so it can also run alone from the command line.
+\end{itemize}
+
+The folder \texttt{diagrams/} holds the user stories, use cases and wireframes. The first design (\texttt{docs/api.md} and \texttt{docs/images/architecture}) planned a queue (Redis), a separate worker and a step for publishing a model. The built system is smaller: the backend runs the pipeline itself, and a finished model appears in the gallery at once.
+
+\subsection{Backend}
+\label{sec:backend}
+
+The backend (\texttt{backend/src/backend}) is a FastAPI program of three files: \texttt{main.py} with the addresses, \texttt{database.py} with the tables, and \texttt{config.py} with the settings, which are read from \texttt{backend/.env}. At the first start it creates the PostgreSQL database and, through SQLAlchemy, its three tables \texttt{users}, \texttt{sessions} and \texttt{models}. The GLB files and their pictures stay on the disk; a row of \texttt{models} holds their addresses. Table~\ref{tab:api} lists the interface.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{The interface of the backend.}
+    \label{tab:api}
+    \begin{tabular}{|p{0.36\textwidth}|p{0.54\textwidth}|}
+        \hline
+        \textbf{Address} & \textbf{Purpose} \\ \hline
+        \texttt{POST /api/register} & Creates a curator account; answers with the name, role, initials and a token \\ \hline
+        \texttt{POST /api/login} & Signs in; the same answer \\ \hline
+        \texttt{GET /api/models} & All models, the newest first \\ \hline
+        \texttt{DELETE /api/models/\{id\}} & Deletes a model with its file and picture \\ \hline
+        \texttt{POST /api/pipeline/start} & Takes the name of the object and the photographs, runs the pipeline and sends its progress \\ \hline
+        \texttt{GET /files/models/...}\newline\texttt{GET /files/thumbnails/...} & The GLB files and the pictures for the gallery \\ \hline
+    \end{tabular}
+\end{table}
+
+For an upload, the backend checks the token of the curator, the kind of every file (\texttt{jpg}, \texttt{jpeg}, \texttt{png}, \texttt{tif} or \texttt{tiff}) and the number of photographs (at least three). It saves the photographs in a temporary folder, with a running number in front of each name; the first one becomes the picture for the gallery. It runs each step of the pipeline in a worker thread, so that it can answer other requests meanwhile. At the end it copies the GLB file to the folder of the models, adds a row to \texttt{models}, and deletes the temporary folder, also after an error. The answer to the upload stays open, and the backend adds a message whenever a step begins, in the format of server-sent events.\footnote{\url{https://html.spec.whatwg.org/multipage/server-sent-events.html}} The last message carries the id of the new model or the error.
+
+Passwords are stored only as Argon2id hashes. A token is a random value of 32 bytes, given after signing in and checked on every upload. New accounts are always curators, and browsers accept answers of the backend only on the pages of our own frontend (CORS). The system was built for one trusted computer: before it is opened to the public it needs at least https, an approval of new accounts, and limits for sign-in attempts and uploads.
+
+\subsection{Web pages}
+\label{sec:frontend}
+
+The pages are one React application (\texttt{viewer/src/pages}); React Router switches between them in the browser. The gallery (\texttt{/}) and the viewer (\texttt{/viewer}) are open to everybody, and \texttt{/login} signs a curator in or creates an account. The upload page (\texttt{/upload}) is only for curators; without an account it leads to \texttt{/login}. They keep the structure of the first wireframes (\texttt{diagrams/frontend/wireframes}); their look has light pages and a warm orange as the only strong colour.
+
+The \textbf{gallery} shows a card with the picture, title, date and tags of every model from the backend. Two sample models are part of the application and are shown even when the backend is not running: the scan of the eagle and a helmet from the glTF sample files. The search looks at titles and tags, and the cards can be sorted by name or by the time they were added. After \textbf{signing in}, the page keeps the name, the role and the token in the browser (\texttt{localStorage}); if the backend does not accept the token, the page forgets it and opens the sign-in page. On the \textbf{upload} page (Figure~\ref{fig:pages}, left) the curator chooses a folder. The page takes only the photographs from it and proposes the name of the folder as the name of the object. A progress bar shows first how much has been sent and then the current step, which the page reads from the open answer of the backend.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.49\textwidth]{images/app/upload.jpg}\hfill
+    \includegraphics[width=0.49\textwidth]{images/viewer/w09/cross-section.jpg}
+    \caption{Left: the upload page with a running and a finished job; for this picture the messages of the backend were played from a list, without a real reconstruction behind them. Right: a model cut open from left to right, with a distance measured across the cut face. Model: \emph{Damaged Helmet}, \textcopyright{} 2018 ctxwing, CC~BY~4.0, based on a model \textcopyright{} 2016 theblueturtle\_, CC~BY-NC~4.0; source: Khronos glTF Sample Assets.}
+    \label{fig:pages}
+\end{figure}
+
+\subsection{Viewer}
+\label{sec:viewer}
+
+The viewer has two layers. \textbf{The engine} (\texttt{viewer/src}) draws the model, moves the camera, measures and places pins. It is written in TypeScript on top of Three.js, and its public interface contains no Three.js types. \textbf{The viewer page} (\texttt{viewer/src/pages}) is a React page that embeds the engine and owns everything around the picture: the tool bar at the bottom, the panel on the right with the tabs \emph{Scene}, \emph{Measure} and \emph{Pins}, and the messages (Figure~\ref{fig:eagle}). The page uses only the methods and events of the engine (\texttt{viewer/README.md}).
+
+\paragraph{Rendering and loading.} Three.js draws with WebGPU, and in a browser without WebGPU the same code runs on WebGL~2. The light comes from an environment (a studio photograph with a high dynamic range, or one of three generated scenes), a key light with adjustable strength and colour, and a soft shadow on the ground. The viewer opens GLB, glTF and PLY files from the gallery, and files dropped on the page, which stay on the user's computer.
+
+\paragraph{Camera.} A scan is a thin shell and looks broken from inside, so every move of the camera is tested with a ray, and a move that would pass through the surface is undone. These tests, the clicks and the pins need fast ray casting on millions of triangles, which three-mesh-bvh provides.
+
+\paragraph{Measuring.} The tools are distance, angle and height; the height tool also gives the level part and the slope. Where the way along the surface is more than 1\,\% longer than the straight line, it is shown too, as a tape measure would show it. For this, 63 rays are cast onto the surface between the two points, and the path through the hits is smoothed over five points, so that the noise of a scan does not make it too long. A scan starts without a unit: the user measures a part of known length and types its real length, and all results switch to real units.
+
+\paragraph{Pins and guided tour.} A pin marks a point on the surface and has a title and a note. Pins are HTML buttons over the picture, so they also work with the keyboard, and pins that the model hides are dimmed. \emph{Start tour} leads through the pins in the order of the list. The camera flies on an arc around the centre of the model, bent outwards where the arc would touch it. If no free path exists, or the system asks for reduced motion, the camera jumps.
+
+\paragraph{Cross-section.} The cut is a plane across one of the three axes, moved with a slider (Figure~\ref{fig:pages}, right). The graphics card leaves out everything on one side of the plane, so the cut can be moved freely. Through the cut one sees the surfaces behind it from the back. The back of every triangle is therefore drawn in one flat colour, and together the backs look like a closed face, even where the scan has holes. Ray casting follows the same rule, so distances can be measured on the cut face.
+
+\paragraph{Link to a view.} \emph{Copy link to this view} makes a link that opens the same model with the same camera, light and cross-section, all in the address. A value that is missing, unreadable or out of range is replaced by the starting value. The link also holds the aspect ratio of the window, so a view made on a wide monitor shows the same part of the model on a phone.
+
+\paragraph{Known limits.} Pins and measurements are kept only while the page is open, and a link does not contain them. Files compressed with Draco, meshopt or KTX2 cannot be opened. The viewer was used in Chrome and Edge; in Firefox and in WebKit, the engine of Safari, only the automatic tests were run.
+
+\subsection{Tests}
+
+The calculations of the viewer are tested with the Node test runner (\texttt{npm test}), the engine and the pages in a real browser with Playwright (\texttt{npm run e2e}), and the backend and the names of the pipeline's working folders with pytest. The reconstruction itself was checked by hand with real photographs.
+
+\subsection{Installation, hardware and software}
+\label{sec:installation}
+
+Visitors need only a browser with WebGL~2 or WebGPU. Making models needs the following:
+
+\begin{itemize}
+    \item \textbf{Hardware:} 64-bit Linux and an NVIDIA graphics card with a driver for CUDA~12. A card with 4~GB of memory and 16~GB of main memory were enough for the run in Table~\ref{tab:results}.
+    \item \textbf{Backend and pipeline:} Python 3.13 with the package manager \texttt{uv}, PostgreSQL, and the program \texttt{colmap}, built with CUDA, in the same version as the package \texttt{pycolmap} (4.2). Blender comes as a Python package. The CUDA package of \texttt{pycolmap} exists only for Linux.
+    \item \textbf{Web pages:} Node.js 22.18 or newer. The web pages also run on Windows.
+\end{itemize}
+
+The installation has these steps:
+
+\begin{enumerate}
+    \item Clone the repository (Section~\ref{sec:topic}). Install \texttt{uv}, Node.js, PostgreSQL and COLMAP. The COLMAP packages of Linux distributions have no CUDA, so COLMAP has to be built from its source code (\url{https://colmap.github.io/install.html}). Then \texttt{nvidia-smi} must work, and the first line of \texttt{colmap help} must show the version of \texttt{pycolmap} and ``with CUDA''.
+    \item Start PostgreSQL with a user who may create databases, and write the name and password of this user into \texttt{backend/.env} as \texttt{DB\_USER=...} and \texttt{DB\_PASSWORD=...}. The settings \texttt{DB\_HOST}, \texttt{DB\_PORT} and \texttt{DB\_NAME} are optional.
+    \item Start the backend in one terminal and the web pages in a second one, both from the main folder of the repository. At its first start \texttt{uv} installs all Python packages, the pipeline included.
+\begin{lstlisting}
+cd backend/src && uv run uvicorn backend.main:app --port 8000
+cd viewer && npm ci && npm run dev
+\end{lstlisting}
+    \item Open \url{http://localhost:5173}, create an account on the \emph{Log In} page, open \emph{Upload / Status}, choose a folder with photographs and start the pipeline.
+\end{enumerate}
+
+The addresses \texttt{localhost:8000} and \texttt{localhost:5173} are fixed in the code and must be changed for a server.

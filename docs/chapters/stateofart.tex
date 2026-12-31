@@ -1,3 +1,27 @@
 \section{Short state of the art}
-Short state of the art (what competitive solutions are on the market and what has been done so far in that project area)
+\label{sec:stateofart}
 
+The classic way to make a model from photographs, used in this project, is structure from motion followed by multi-view stereo. COLMAP, published in 2016, is the usual point of comparison in research and is still developed. OpenMVG covers the first half of the way and is often joined with OpenMVS for the second half. Since 2020 newer methods learn a scene instead of computing its surface. Neural radiance fields (NeRF) and 3D Gaussian splatting give very realistic pictures, but their result is not a surface, and measuring, cutting and pinning need one. VGGT, one large network trained in advance, gives cameras and depths for a set of photographs in one pass.\footnote{\raggedright OpenMVG (Moulon et al., 2017): \url{https://doi.org/10.1007/978-3-319-56414-2_5}; OpenMVS: \url{https://github.com/cdcseacave/openMVS}; NeRF (Mildenhall et al., 2020): \url{https://arxiv.org/abs/2003.08934}; Gaussian splatting (Kerbl et al., 2023): \url{https://doi.org/10.1145/3592433}; VGGT (Wang et al., 2025): \url{https://doi.org/10.1109/CVPR52734.2025.00499}} For a tool that measures objects the classic way is still the better base: every point of the model comes from rays of several photographs, and the result is a mesh that any 3D program can open.
+
+Programs that make a model from photographs include the open-source COLMAP, OpenMVG with OpenMVS, and Meshroom, and the closed RealityScan (formerly RealityCapture, free for small companies) and Agisoft Metashape (paid).\footnote{\raggedright Meshroom (Griwodz et al., 2021): \url{https://doi.org/10.1145/3458305.3478443}; RealityScan: \url{https://www.realityscan.com/en-US/news}; Metashape: \url{https://www.agisoft.com/features/professional-edition/}} All of them end with a file on the user's disk; showing the model to other people is a separate task.
+
+Table~\ref{tab:viewers} compares systems that show models in a browser.\footnote{\raggedright Sketchfab: \url{https://sketchfab.com/features}; model-viewer: \url{https://modelviewer.dev}; Voyager: \url{https://smithsonian.github.io/dpo-voyager/}; Potree: \url{https://github.com/potree/potree}; WebODM: \url{https://docs.webodm.org}} Smithsonian Voyager, made for museums, is the strongest viewer in the table, but it starts from a finished model. WebODM also makes the models, but from drone photographs and for maps.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{Systems that show models in a browser, according to their own documentation in December 2026. A dash means that we found nothing about it there.}
+    \label{tab:viewers}
+    \begin{tabular}{|p{0.15\textwidth}|p{0.1\textwidth}|p{0.12\textwidth}|p{0.12\textwidth}|p{0.07\textwidth}|p{0.15\textwidth}|p{0.09\textwidth}|}
+        \hline
+        \raggedright\textbf{System} & \raggedright\textbf{Makes models} & \raggedright\textbf{Measures} & \raggedright\textbf{Notes} & \raggedright\textbf{Cuts} & \raggedright\textbf{Light can be changed} & \raggedright\textbf{Open source} \tabularnewline \hline
+        Sketchfab & no & -- & yes & -- & by the author & no \tabularnewline \hline
+        model-viewer & no & no & yes & no & by the page & yes \tabularnewline \hline
+        \raggedright Smithsonian Voyager & no & yes & \raggedright yes, with tours & yes & flexible setup & yes \tabularnewline \hline
+        Potree & no & yes & yes & yes & no & yes \tabularnewline \hline
+        WebODM & \raggedright yes, from drones & yes & yes & yes & -- & yes \tabularnewline \hline
+        \textbf{This project} & \textbf{yes} & \textbf{yes} & \raggedright\textbf{yes, not stored yet} & \textbf{yes} & \textbf{yes} & \raggedright\textbf{code is public} \tabularnewline \hline
+    \end{tabular}
+\end{table}
+
+The individual functions exist elsewhere, but we did not find an open system that makes a model from the photographs of a single object and shows it with measuring, cuts, notes, tours and adjustable light. This is the gap the project fills. Voyager remains ahead in what it can store and in augmented reality.

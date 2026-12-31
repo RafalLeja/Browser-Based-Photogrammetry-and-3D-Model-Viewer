@@ -1,2 +1,44 @@
 \section{Photogrammetry Pipeline}
-Lorem ipsilum
+\label{sec:pipeline}
+
+The pipeline is the Python library in \texttt{photogrammetry-lib}. It uses COLMAP for the reconstruction and Blender for writing the GLB file. The backend runs it for every upload; it also runs alone from the command line:
+
+\begin{lstlisting}
+cd photogrammetry-lib
+uv run python cli.py -i <folder with photographs> -o model.glb [--restart]
+\end{lstlisting}
+
+A run has 14 steps (Table~\ref{tab:steps}), and every step leaves its result in a working folder. Most steps call COLMAP through its Python package \texttt{pycolmap}; turning the model upright and computing the texture have no Python interface yet and call the program \texttt{colmap}. The settings make a run short enough to wait for, at the cost of fine detail.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{The steps of a run and the settings the pipeline gives them.}
+    \label{tab:steps}
+    \begin{tabular}{|p{0.03\textwidth}|p{0.24\textwidth}|p{0.63\textwidth}|}
+        \hline
+        & \textbf{Step} & \textbf{What it does, with its settings} \\ \hline
+        1 & Load the photographs & Copies them into the working folder \\ \hline
+        2 & Find features & SIFT; longest side 2000~px, first octave 0, 3 octaves \\ \hline
+        3 & Match features & Every pair of photographs \\ \hline
+        4 & Sparse reconstruction & Cameras and a thin cloud of points; keeps the model with the most placed photographs \\ \hline
+        5 & Turn upright & Manhattan world; photographs reduced to 1024~px \\ \hline
+        6 & Export the points & Saves the thin cloud of points to the output file \\ \hline
+        7 & Remove lens distortion & Longest side 2000~px; 12 photographs compared with each \\ \hline
+        8 & Patch matching & Longest side 1200~px, 3 rounds, geometric consistency \\ \hline
+        9 & Fuse the depths & Dense cloud of points \\ \hline
+        10 & Poisson surface & Depth of the grid 10, trimming 7 \\ \hline
+        11 & Reduce the triangles & Keeps 30\,\% of the triangles \\ \hline
+        12 & Compute the texture & Texture scale 0.5 \\ \hline
+        13 & Write the GLB & Blender, in a process of its own \\ \hline
+        14 & Copy to the models & The GLB file replaces the output file \\ \hline
+    \end{tabular}
+\end{table}
+
+Every set of photographs has its own working folder in \path{~/.bbpa3mv/storage}, named after a SHA-256 hash of the contents of the photographs. After each step the pipeline writes the name of the step into \texttt{status.json}, and the next run with the same photographs goes on after the last finished step; \texttt{--restart} begins again.
+
+COLMAP does not know where up is. Step~5 looks for long straight lines in the photographs and takes their vertical direction as the upright axis, because most scenes made by people contain many vertical and horizontal lines (the \emph{Manhattan world} assumption). When the GLB file is written, every point $(x, y, z)$ becomes $(x, z, -y)$, so that the model stands upright in glTF, where $y$ points up.
+
+\texttt{texture\_baking.py} turns the textured mesh, which COLMAP writes as a PLY file and an image, into one GLB file with a PBR material. It uses Blender in a process of its own, because the Python module of Blender works fully only in the main thread.
+
+\paragraph{Known limits.} The pipeline needs Linux and an NVIDIA graphics card with CUDA; without one it stops at once with a clear message. The ground around the object becomes a part of the model, and the scale is set in the viewer. Step~5 needs straight lines and photographs that are stored upright: a phone held upright stores them turned by 90 degrees, and then the model lies on its side. A run that stops between fusing the depths and the Poisson surface has to be restarted.

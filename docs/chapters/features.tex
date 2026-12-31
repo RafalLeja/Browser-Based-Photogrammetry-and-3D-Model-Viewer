@@ -1,1 +1,31 @@
 \section{Features to be implemented (primary [must-have] and secondary [nice-to-have])}
+\label{sec:features}
+
+The features were fixed at the start of the project. Table~\ref{tab:features} shows what was done by the end of the work.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{Primary and secondary features, and their state.}
+    \label{tab:features}
+    \begin{tabular}{|p{0.26\textwidth}|p{0.07\textwidth}|p{0.57\textwidth}|}
+        \hline
+        \textbf{Feature} & \textbf{State} & \textbf{Remarks} \\ \hline
+        \multicolumn{3}{|l|}{\textbf{Primary (must-have)}} \\ \hline
+        \raggedright Automatic reconstruction & done & \raggedright 14 steps, started from the web page or the command line \tabularnewline \hline
+        \raggedright Mesh reduction, texture & done & \raggedright 30\,\% of the triangles are kept; colour texture, no normal map \tabularnewline \hline
+        \raggedright Compact GLB, true to scale & partly & \raggedright GLB without compression; the scale is set in the viewer and not saved \tabularnewline \hline
+        \raggedright Viewer, orbit camera & done & \raggedright WebGPU with a WebGL~2 fallback; mouse, touch and keys \tabularnewline \hline
+        \raggedright PBR materials, HDR light & done & \raggedright Four environments, key light, exposure, tone curve, ground shadow \tabularnewline \hline
+        \raggedright Ruler & done & \raggedright Straight distance and way along the surface, in real units \tabularnewline \hline
+        \raggedright Pins with notes & partly & \raggedright Placed, written, deleted and visited, but not stored on the server \tabularnewline \hline
+        \raggedright Showcase & partly & \raggedright Gallery with search and sorting; no page with details of an object \tabularnewline \hline
+        \multicolumn{3}{|l|}{\textbf{Secondary (nice-to-have)}} \\ \hline
+        \raggedright Link to a view & done & \raggedright Same model, camera, light and cut \tabularnewline \hline
+        \raggedright Guided tour & done & \raggedright The camera flies around the model, never through it \tabularnewline \hline
+        \raggedright Editor for notes & partly & \raggedright Title and note are typed beside the model, but not saved \tabularnewline \hline
+        \raggedright More measuring tools & partly & \raggedright Angle, height with slope, cross-section; no area \tabularnewline \hline
+        \raggedright Augmented reality preview & no & \raggedright No time was left for it \tabularnewline \hline
+        \raggedright Comparison with learned methods & no & \raggedright Gaussian splatting and VGGT (Section~\ref{sec:stateofart}) were not run \tabularnewline \hline
+    \end{tabular}
+\end{table}
