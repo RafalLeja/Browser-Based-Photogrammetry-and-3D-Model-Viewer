@@ -58,6 +58,7 @@ def format_step_label(step_name: str) -> str:
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 MIN_PHOTOS = 3
 STEP_LOCK = threading.Lock()  # One graphics card; runs of the same photos share a storage folder.
+RUNS: set[asyncio.Task] = set()  # The event loop itself does not keep a task alive.
 
 
 def alone(function, *args):
@@ -189,8 +190,24 @@ async def start_pipeline(
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
+    # The run belongs to the server, not to the page that started it: a closed or reloaded tab must not end it.
+    messages: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def run():
+        async for message in event_stream():
+            messages.put_nowait(message)
+        messages.put_nowait(None)
+
+    task = asyncio.create_task(run())
+    RUNS.add(task)
+    task.add_done_callback(RUNS.discard)
+
+    async def progress():
+        while (message := await messages.get()) is not None:
+            yield message
+
     return StreamingResponse(
-        event_stream(),
+        progress(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
