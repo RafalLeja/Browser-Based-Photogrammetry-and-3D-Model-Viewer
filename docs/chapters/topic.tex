@@ -1,1 +1,21 @@
 \section{The topic of the project}
+\label{sec:topic}
+
+The topic is a browser-based photogrammetry tool and 3D model viewer. Photogrammetry computes the shape of an object from ordinary photographs of it. The project joins two parts that are usually separate programs:
+
+\begin{itemize}
+    \item a \textbf{pipeline} that turns a folder of photographs of one object into one compact 3D model, saved as a GLB file;
+    \item a \textbf{web application} with a gallery of the scanned objects and a viewer that runs in a modern browser. In the viewer a model can be turned, lit, measured, cut open and marked with notes.
+\end{itemize}
+
+A curator signs in, uploads the photographs and watches the progress. When the pipeline has finished, the model appears in the gallery, where every visitor can open it (Figure~\ref{fig:eagle}).
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.64\textwidth]{images/app/viewer-eagle.jpg}
+    \caption{A scan in the viewer: a carved eagle, reconstructed by our pipeline, with 3.2~million triangles. The numbered pins carry notes, which are written in the panel on the right. Photographs: example project \emph{Eagle statue}, courtesy of PIX4D / pix4d.com.}
+    \label{fig:eagle}
+\end{figure}
+
+The project was made for the course \emph{Multimedia and Computer Visualization} at Wroc\l{}aw University of Science and Technology in the winter semester 2026/27. The source code is public:\\
+{\small\url{https://github.com/RafalLeja/Browser-Based-Photogrammetry-and-3D-Model-Viewer}}

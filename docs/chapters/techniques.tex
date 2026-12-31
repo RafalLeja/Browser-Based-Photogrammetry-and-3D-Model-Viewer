@@ -1,4 +1,17 @@
 \section{Techniques and Technologies Used}
+\label{sec:techniques}
 
-Techniques and technologies used to implement the project
+Six methods turn the photographs into a model, each working on the result of the one before:\footnote{\raggedright SIFT (Lowe, 2004): \url{https://doi.org/10.1023/B:VISI.0000029664.99615.94}; structure from motion (Sch\"onberger and Frahm, 2016): \url{https://doi.org/10.1109/CVPR.2016.445}; multi-view stereo (Sch\"onberger et al., 2016): \url{https://doi.org/10.1007/978-3-319-46487-9_31}; screened Poisson reconstruction (Kazhdan and Hoppe, 2013): \url{https://doi.org/10.1145/2487228.2487237}; decimation (Garland and Heckbert, 1997): \url{https://doi.org/10.1145/258734.258849}}
 
+\begin{enumerate}
+    \item \textbf{SIFT features} are spots that can be recognised at any size and rotation. Spots that look the same in two photographs probably show the same point.
+    \item \textbf{Structure from motion} finds where each photograph was taken, together with a thin cloud of 3D points, and corrects all cameras and points together (bundle adjustment).
+    \item \textbf{Multi-view stereo} gives almost every pixel a depth, and the depths are joined into a dense cloud of points.
+    \item \textbf{Screened Poisson reconstruction} finds the closed surface that fits the points best. Where no points are near, the surface is cut away.
+    \item \textbf{Decimation} removes edges, the cheapest first, so flat parts lose many triangles and fine details lose few.
+    \item \textbf{Texturing} gives every triangle the colour of the photograph that sees it best.
+\end{enumerate}
+
+The pipeline uses COLMAP 4.2 through its Python package pycolmap, and Blender 5.3 as a Python module for writing the GLB file. The backend uses Python~3.13 with FastAPI, PostgreSQL with SQLAlchemy, and server-sent events for the progress of a run. The web pages use React~19, TypeScript and Vite. The viewer uses Three.js r187, with the library three-mesh-bvh for fast ray casting. The models are glTF~2.0 files\footnote{\url{https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html}} in the binary form GLB, with physically based materials. The tests use pytest, the Node test runner and Playwright.
+
+We chose COLMAP because it is free and covers the whole way in one program with a Python interface; since version~4 it also reduces and textures meshes.\footnote{\url{https://colmap.github.io}} A first experiment joined COLMAP with OpenMVS (\texttt{reconstruct.py}); the pipeline now uses COLMAP alone. All major browsers now offer WebGPU,\footnote{\url{https://web.dev/blog/webgpu-supported-major-browsers}} but some systems still lack it, for example many computers with Linux, so the viewer keeps a fallback to WebGL~2.

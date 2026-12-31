@@ -1,3 +1,14 @@
 \section{Justification for the Project}
 
-Justification (why you are doing this and to what extent it is innovative)
+Universities, museums and archives keep objects that are fragile, stored away, or far from the people who want to study them. With a 3D model, anybody with a browser can turn the object, measure it and look inside, and nobody has to touch it. Laser and structured-light scanners are expensive, while photogrammetry needs only a camera or a phone. But one program reconstructs the model, a second one reduces it, a third one makes the texture, and a hosting service shows it. The best-known web viewers, Sketchfab and model-viewer, show a model, but we found no way to measure it or to cut it open in them (Section~\ref{sec:stateofart}).
+
+We did not invent a new method of reconstruction; the steps are well-known algorithms. What is new is how they are joined, and how the viewer deals with real scans:
+
+\begin{itemize}
+    \item \textbf{One way from the photographs to the browser.} Of the open systems we compared, only WebODM goes the whole way too, and it is made for drone images of land.
+    \item \textbf{WebGPU with a fallback} to WebGL~2, with the same code.
+    \item \textbf{A tape measure for scans.} The ruler also gives the way along the surface, smoothed so that the noise of a scan does not make it longer.
+    \item \textbf{A cut that works on scans with holes.} The cross-section shows a closed face although a scan is only a thin, incomplete shell.
+    \item \textbf{A camera that stays outside.} It never passes through the surface, even when it flies by itself from one pin to the next.
+    \item \textbf{A link that holds the whole view:} the camera, the light and the cut, with nothing stored on a server.
+\end{itemize}

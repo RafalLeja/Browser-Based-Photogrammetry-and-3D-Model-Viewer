@@ -1,3 +1,28 @@
 \section{Conclusions}
+\label{sec:conclusions}
 
-Conclusions (lessons learned: what went well and what didn't, and whether all features were implemented)
+The main goal was reached. A folder of photographs becomes a model that everybody can turn, measure and cut open in a browser, without manual work on the model. Not all features were implemented. Of the eight primary features, five are complete and three are partly done: the GLB file is not compressed, pins are not stored on the server, and the showcase has no page with details of an object. Of the six secondary features two are complete, two are partly done and two were not started (Section~\ref{sec:features}).
+
+Table~\ref{tab:results} shows the measured results. The viewer is well within the speed requirement. The loading requirement was missed; the download of 20~MB alone takes 3.2~s.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{Measured results. All values were measured on 29~December 2026 on one laptop with an Intel Core i5-8300H, an Intel UHD Graphics~630 and an NVIDIA GeForce GTX~1050~Ti, in Edge~159, in full HD. The reconstruction ran the steps and settings of the pipeline through COLMAP's own program instead of its Python package.}
+    \label{tab:results}
+    \begin{tabular}{|p{0.34\textwidth}|p{0.06\textwidth}|p{0.5\textwidth}|}
+        \hline
+        \textbf{Measurement} & \textbf{Goal} & \textbf{Result} \\ \hline
+        \raggedright Time for one frame with 500\,000 triangles & 33~ms & \raggedright Intel: 12.1~ms (WebGPU), 10.7~ms (WebGL~2)\newline GTX: 1.2~ms (WebGPU), 1.4~ms (WebGL~2) \tabularnewline \hline
+        \raggedright Time for one frame, scan of the eagle with 3.2~million triangles, WebGPU &  & \raggedright Intel: 28.7~ms\newline GTX: 4.5~ms \tabularnewline \hline
+        \raggedright GLB file of 20~MB over 50~Mbit/s, until the model is on the screen & 5~s & \raggedright Intel: 6.4~s\newline GTX: 5.2~s \tabularnewline \hline
+        \raggedright Error of a distance on a box one metre long &  & \raggedright 0.6~mm median, 1.8~mm for 95\,\% of the measurements \tabularnewline \hline
+        \raggedright Reconstruction of 41 photographs on the GTX card &  & \raggedright 23~min 14~s; 276\,784 triangles reduced to 83\,035; GLB file of 19.2~MB \tabularnewline \hline
+    \end{tabular}
+\end{table}
+
+\paragraph{What went well.} We used COLMAP instead of writing our own algorithms, so a dense model existed early. WebGPU and WebGL~2 run from the same code and are about equally fast. Tests in a real browser found errors that nobody saw in the code.
+
+\paragraph{What did not go well.} The first design was too large: the queue, the worker, publishing and stored notes were drawn in detail but not built. The parts met late: pins were ready in the viewer, but the database never got a table for them. Not everybody could run the reconstruction, which needs Linux and an NVIDIA card, so some errors were found late. A planned test with users did not take place.
+
+\paragraph{Lessons learned.} The photographs decide the quality: no setting repairs too little overlap or a shiny object. COLMAP, Blender, glTF and the viewer each have their own idea of which way is up, so the coordinates have to be agreed on early. An interface written as types in the code stayed valid, while the one drawn on paper was soon out of date. Even a measurement needs checking: our first speed test counted frames that the graphics card had not drawn yet.
