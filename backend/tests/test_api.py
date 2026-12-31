@@ -133,3 +133,14 @@ def test_deleting_a_model_needs_a_signed_in_curator(client):
     assert client.delete(f"/api/models/{model_id}", headers=signed_in).status_code == 200
     assert not glb.exists()
     assert client.get("/api/models").json() == []
+
+
+def test_a_saved_model_names_its_folder_and_photos(client):
+    client.post(
+        "/api/pipeline/start",
+        data={"object_name": "Mug", "folder_name": "mug-photos"},
+        files=photos("a.jpg", "b.jpg", "c.jpg"),
+        headers={"Authorization": f"Bearer {sign_up(client)}"},
+    )
+    model = client.get("/api/models").json()[0]
+    assert (model["folderName"], model["photoCount"]) == ("mug-photos", 3)

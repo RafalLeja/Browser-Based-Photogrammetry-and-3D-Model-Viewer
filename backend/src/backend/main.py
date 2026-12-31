@@ -93,6 +93,7 @@ def require_user(
 async def start_pipeline(
     object_name: Annotated[str, Form()],
     files: Annotated[list[UploadFile], File()],
+    folder_name: Annotated[str, Form()] = "",
 ):
     uploads = [f for f in files if f.filename]
     refused = [
@@ -169,6 +170,8 @@ async def start_pipeline(
                     title=object_name.strip() or "Untitled Model",
                     file_url=f"http://localhost:8000/files/models/{model_id}.glb",
                     thumbnail_url=thumbnail_url,
+                    photo_count=len(uploads),
+                    folder_name=folder_name or None,
                     tags=["Photogrammetry", "3D Scan"],
                 )
                 db.add(new_model)
@@ -228,6 +231,8 @@ def get_models(db: Session = Depends(get_db)):
             "thumbnail": m.thumbnail_url,
             "modelUrl": m.file_url,
             "tags": m.tags or [],
+            "photoCount": m.photo_count,
+            "folderName": m.folder_name,
         }
         for m in models
     ]
