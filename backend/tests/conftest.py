@@ -58,7 +58,6 @@ def client(tmp_path, monkeypatch, fake_model):
     monkeypatch.setattr(main, "MODELS_DIR", models_dir)
     monkeypatch.setattr(main, "THUMBNAILS_DIR", thumbnails_dir)
     monkeypatch.setattr(main, "PhotogrammetryModel", fake_model)
-    main.SESSIONS.clear()
     empty_tables()
     yield TestClient(main.app)
     empty_tables()

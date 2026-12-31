@@ -3,6 +3,7 @@ import json
 import secrets
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Annotated
 from pwdlib import PasswordHash
@@ -56,6 +57,13 @@ def format_step_label(step_name: str) -> str:
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 MIN_PHOTOS = 3
+STEP_LOCK = threading.Lock()  # One graphics card; runs of the same photos share a storage folder.
+RUNS: set[asyncio.Task] = set()  # The event loop itself does not keep a task alive.
+
+
+def alone(function, *args):
+    with STEP_LOCK:
+        return function(*args)
 
 
 def new_session(db: Session, user: UserDB) -> str:
@@ -85,6 +93,7 @@ def require_user(
 async def start_pipeline(
     object_name: Annotated[str, Form()],
     files: Annotated[list[UploadFile], File()],
+    folder_name: Annotated[str, Form()] = "",
 ):
     uploads = [f for f in files if f.filename]
     refused = [
@@ -127,7 +136,7 @@ async def start_pipeline(
                 )
 
             yield f"data: {json.dumps({'step': 'INIT', 'label': 'Initializing model', 'progress': 5})}\n\n"
-            model = await asyncio.to_thread(PhotogrammetryModel, temp_dir, output_glb)
+            model = await asyncio.to_thread(alone, PhotogrammetryModel, temp_dir, output_glb)
 
             yield f"data: {json.dumps({'step': PhotogrammetryStep.LOADING.name, 'label': format_step_label(PhotogrammetryStep.LOADING.name), 'progress': 10})}\n\n"
 
@@ -146,7 +155,7 @@ async def start_pipeline(
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
 
-                await asyncio.to_thread(step_func)
+                await asyncio.to_thread(alone, step_func)
 
                 model.step = step
                 await asyncio.to_thread(model.save_status)
@@ -161,6 +170,8 @@ async def start_pipeline(
                     title=object_name.strip() or "Untitled Model",
                     file_url=f"http://localhost:8000/files/models/{model_id}.glb",
                     thumbnail_url=thumbnail_url,
+                    photo_count=len(uploads),
+                    folder_name=folder_name or None,
                     tags=["Photogrammetry", "3D Scan"],
                 )
                 db.add(new_model)
@@ -182,8 +193,24 @@ async def start_pipeline(
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
+    # The run belongs to the server, not to the page that started it: a closed or reloaded tab must not end it.
+    messages: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def run():
+        async for message in event_stream():
+            messages.put_nowait(message)
+        messages.put_nowait(None)
+
+    task = asyncio.create_task(run())
+    RUNS.add(task)
+    task.add_done_callback(RUNS.discard)
+
+    async def progress():
+        while (message := await messages.get()) is not None:
+            yield message
+
     return StreamingResponse(
-        event_stream(),
+        progress(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -204,6 +231,8 @@ def get_models(db: Session = Depends(get_db)):
             "thumbnail": m.thumbnail_url,
             "modelUrl": m.file_url,
             "tags": m.tags or [],
+            "photoCount": m.photo_count,
+            "folderName": m.folder_name,
         }
         for m in models
     ]
@@ -270,7 +299,7 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
     }
 
 
-@app.delete("/api/models/{model_id}")
+@app.delete("/api/models/{model_id}", dependencies=[Depends(require_user)])
 def delete_model(
     model_id: str,
     db: Session = Depends(get_db),
