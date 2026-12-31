@@ -468,11 +468,6 @@ label.vp-field,
   font-variant-numeric: tabular-nums;
 }
 
-.vp-field--inline {
-  grid-template-columns: 1fr auto;
-  align-items: center;
-}
-
 .vp input[type='color'] {
   width: 44px;
   height: 28px;
