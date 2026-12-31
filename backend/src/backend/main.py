@@ -3,6 +3,7 @@ import json
 import secrets
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Annotated
 from pwdlib import PasswordHash
@@ -56,6 +57,12 @@ def format_step_label(step_name: str) -> str:
 
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 MIN_PHOTOS = 3
+STEP_LOCK = threading.Lock()  # One graphics card; runs of the same photos share a storage folder.
+
+
+def alone(function, *args):
+    with STEP_LOCK:
+        return function(*args)
 
 
 def new_session(db: Session, user: UserDB) -> str:
@@ -127,7 +134,7 @@ async def start_pipeline(
                 )
 
             yield f"data: {json.dumps({'step': 'INIT', 'label': 'Initializing model', 'progress': 5})}\n\n"
-            model = await asyncio.to_thread(PhotogrammetryModel, temp_dir, output_glb)
+            model = await asyncio.to_thread(alone, PhotogrammetryModel, temp_dir, output_glb)
 
             yield f"data: {json.dumps({'step': PhotogrammetryStep.LOADING.name, 'label': format_step_label(PhotogrammetryStep.LOADING.name), 'progress': 10})}\n\n"
 
@@ -146,7 +153,7 @@ async def start_pipeline(
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
 
-                await asyncio.to_thread(step_func)
+                await asyncio.to_thread(alone, step_func)
 
                 model.step = step
                 await asyncio.to_thread(model.save_status)
