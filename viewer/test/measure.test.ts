@@ -18,7 +18,10 @@ test('lengths read in millimetres, centimetres or metres', () => {
   assert.equal(formatLength(0.296, true, 'm'), '0.296 m');
   assert.equal(formatLength(0.296, true, 'mm'), '296.0 mm');
   assert.equal(formatLength(0.5, false), '0.500 units');
+  assert.equal(formatLength(1.1e-16, false), '0.00 units');
   assert.equal(formatLength(1234.4, false), '1234 units');
+  assert.equal(formatLength(999.4, false), '999 units');
+  assert.equal(formatLength(999.6, false), '1000 units');
   assert.equal(formatLength(Number.NaN), '–');
 });
 
@@ -35,7 +38,9 @@ test('typed lengths accept units, decimal commas and bare numbers', () => {
   assert.equal(parseLength('450mm'), 0.45);
   assert.equal(parseLength('12'), 0.12); // centimetres by default
   assert.equal(parseLength('12', 'm'), 12);
-  assert.equal(parseLength('2 metres'), 2);
+  for (const [part, metres] of [['', 2], ['centi', 0.02], ['milli', 0.002]] as const) {
+    for (const word of ['metre', 'metres', 'meter', 'meters']) assert.equal(parseLength(`2 ${part}${word}`), metres);
+  }
   assert.equal(parseLength('0 cm'), null);
   assert.equal(parseLength('-3 cm'), null);
   assert.equal(parseLength('3 ft'), null);
@@ -58,6 +63,7 @@ test('the angle at the corner between two arms', () => {
   near(angleAt([0, 0, 1], [0, 0, 0], [1, 0, 1]), 45); // Any plane, not only the floor.
   // The corner of an equilateral triangle, tilted in space: 60°.
   near(angleAt([1, 0, 0], [0, 1, 0], [0, 0, 1]), 60);
+  near(angleAt([4, -2, 5], [3, -1, 5], [3, -2, 6]), 60); // The same, away from the origin.
   // Exact near 0°, where acos of the dot product would lose the answer.
   near(angleAt([1, 0, 0], [0, 0, 0], [1, 1e-7, 0]), (1e-7 * 180) / Math.PI);
   assert.ok(Number.isNaN(angleAt([0, 0, 0], [0, 0, 0], [1, 0, 0]))); // An arm without length.

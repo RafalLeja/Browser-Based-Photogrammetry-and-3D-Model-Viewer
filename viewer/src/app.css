@@ -171,6 +171,17 @@
   }
 }
 
+/* The smallest phones, signed in: two links and the avatar. */
+@media (max-width: 359px) {
+  .header {
+    gap: 8px;
+  }
+
+  .header .nav-btn {
+    padding: 8px 10px;
+  }
+}
+
 .avatar {
   /* #b9532e keeps the white initials readable (4.8:1). */
   background: #b9532e;

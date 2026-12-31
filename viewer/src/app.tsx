@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useMatch } from 'react-router-dom';
 import { Gallery } from './pages/gallery';
 import { Login } from './pages/login';
 import { NotFound } from './pages/notfound';
@@ -21,22 +21,32 @@ function savedUser(): User | null {
   }
 }
 
+/** Keeps the user for the next visit. With cookies blocked the browser throws: then it is for this visit only. */
+function remember(user: User | null) {
+  try {
+    if (user) localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Nothing is kept.
+  }
+}
+
 function Shell() {
   const [user, setUser] = useState<User | null>(savedUser);
-  const { pathname } = useLocation();
+  const onViewer = useMatch('/viewer') !== null; // Matches as the route below does: /viewer/ and /Viewer too.
 
   const handleLogin = (signedIn: User) => {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(signedIn));
+    remember(signedIn);
     setUser(signedIn);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem(SESSION_KEY);
+    remember(null);
     setUser(null);
   };
 
   return (
-    <div className={pathname === '/viewer' ? 'app-container app-container--viewer' : 'app-container'}>
+    <div className={onViewer ? 'app-container app-container--viewer' : 'app-container'}>
       <header className="header">
         <Link to="/" className="logo" aria-label="Browser-Based Photogrammetry and 3D Model Viewer, home">
           <span className="logo-mark"><CubeIcon /></span>

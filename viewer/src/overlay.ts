@@ -25,8 +25,9 @@ const STYLE_ID = 'vw-default-styles';
 
 // :where() keeps specificity at zero, so any page rule wins over these defaults. Dots centre with
 // transform, not margin: a page reset such as * { margin: 0 } would move every dot off its point.
+// The picture keeps its colours in high contrast mode, so the lines and dots on it keep theirs.
 const DEFAULT_CSS = `
-:where(.vw-overlay){position:absolute;inset:0;pointer-events:none;overflow:hidden;font:500 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}
+:where(.vw-overlay){position:absolute;inset:0;pointer-events:none;overflow:hidden;forced-color-adjust:none;font:500 12px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}
 :where(.vw-svg){position:absolute;inset:0;width:100%;height:100%}
 :where(.vw-measure){fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 :where(.vw-measure.vw-surface){stroke:#ffc94d}

@@ -103,6 +103,30 @@ test('sign-in survives a reload and logs out', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('session'))).toBeNull();
 });
 
+test('on a small phone the header of a signed-in curator fits', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.addInitScript((user) => localStorage.setItem('session', JSON.stringify(user)), ADA);
+  await mockModels(page);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Log out' })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('with cookies blocked a curator is signed in for this visit', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', { get: () => { throw new DOMException('Access is denied', 'SecurityError'); } }),
+  );
+  await mockModels(page);
+  await page.route(`${API}/login`, (route) => route.fulfill({ json: ADA }));
+  await page.goto('/login');
+  await page.getByLabel('Email').fill('ada@example.com');
+  await page.getByLabel('Password').fill('correct horse battery');
+  await page.getByRole('button', { name: 'Log In' }).click();
+  await expect(page.locator('.user-name')).toHaveText('Ada Lovelace');
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page.getByRole('link', { name: 'Log In' })).toBeVisible();
+});
+
 test('upload needs a signed-in curator', async ({ page }) => {
   await page.goto('/upload');
   await expect(page).toHaveURL(/\/login$/);
@@ -151,9 +175,9 @@ test('an upload shows its steps and opens the model', async ({ page }) => {
   await expect(page.getByText('3 photos ready')).toBeVisible();
   await page.getByRole('button', { name: 'Start pipeline' }).click();
 
-  await expect(page.getByText('Model ready to view')).toBeVisible();
+  await expect(page.getByText('✓ Ready')).toBeVisible();
   expect(authorization).toBe('Bearer t0k3n');
   await expect(page.locator('.job-meta')).toContainText('JOB #1');
   await expect(page.getByText('0 active jobs')).toBeVisible();
-  await expect(page.locator('.job-card .btn-show-model')).toHaveAttribute('href', '/viewer?model=mug_ab12cd');
+  await expect(page.locator('.btn-show-model')).toHaveAttribute('href', '/viewer?model=mug_ab12cd');
 });

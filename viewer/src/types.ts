@@ -38,6 +38,8 @@ export interface ViewerOptions {
 export interface ModelInfo {
   url: string;
   triangles: number;
+  /** Points of a point cloud; 0 for a model with a surface. */
+  points: number;
   /** Bounding-box size in model units; times `units.scale` it is metres. */
   size: Vec3;
   /** Bounding-box centre in model units. */
@@ -109,6 +111,26 @@ export interface ScreenPoint {
   visible: boolean;
 }
 
+/** Where the camera is and what it looks at, for coming back later or for a link. */
+export interface CameraView {
+  /** The camera, in the file's own coordinates, like pins. */
+  position: Vec3;
+  /** The point in the middle of the picture, in the same coordinates. */
+  target: Vec3;
+  /** Width ÷ height of the canvas the view was taken on. */
+  aspect: number;
+}
+
+/** A straight cut through the model that shows its inside. */
+export interface Section {
+  /** The direction the cut runs across, on the upright model: 'y' is its height. */
+  axis: 'x' | 'y' | 'z';
+  /** Where the cut is, from 0 (the low end of the model along the axis) to 1 (its high end). */
+  position: number;
+  /** Keep the part above `position` instead of the part below it. Default false. */
+  flip?: boolean;
+}
+
 export interface Pin {
   /** Backend annotation id. */
   id: string;
@@ -136,7 +158,7 @@ export interface ViewerEvents {
   /**
    * A finished ruler line: points in the file's own coordinates, lengths in model units.
    * `surfaceDistance` follows the surface between the points, like a tape measure laid on it;
-   * null on a point cloud, which has no surface to lay it on.
+   * null on a point cloud and from the face of a cross-section, which have no surface to lay it on.
    */
   measure: { start: Vec3; end: Vec3; distance: number; surfaceDistance: number | null };
   /**
@@ -177,8 +199,23 @@ export interface Viewer {
   load(url: string, options?: LoadOptions): Promise<ModelInfo>;
   /** Move the camera back to the default view of the current model. */
   resetView(): void;
-  /** Slowly turn the camera around the model. It pauses while the user drags. */
+  /** The camera as it is now, to save or to share. Null before the first load(). */
+  getView(): CameraView | null;
+  /**
+   * Put the camera in a view from getView(), at once. On a canvas of another shape it steps back
+   * or comes closer, so the same part of the model fits. Does nothing before the first load().
+   */
+  setView(view: CameraView): void;
+  /**
+   * Slowly turn the camera around the point it looks at. It pauses while the user drags, and
+   * swings back the other way where the model is in the way.
+   */
   setAutoRotate(on: boolean): void;
+  /**
+   * Cut the model open with a plane, or show all of it again with null. Clicks, pins, the camera
+   * and the shadow then keep to the part that is left. The cut stays on when a model is loaded.
+   */
+  setSection(section: Section | null): void;
   /** Partial update: only the given fields change. */
   setLighting(update: LightingUpdate): void;
   /** Change image-based lighting / background. Resolves when the new environment is active. */
@@ -209,7 +246,10 @@ export interface Viewer {
   removePin(id: string): void;
   /** Highlight one pin, or none. */
   setActivePin(id: string | null): void;
-  /** Fly the camera to a pin, facing its surface, and highlight it. */
+  /**
+   * Fly the camera to a pin, facing its surface, and highlight it. The camera stays outside the
+   * model on the way, and looks from the side where nothing hides the pin.
+   */
   focusPin(id: string): void;
 
   /**

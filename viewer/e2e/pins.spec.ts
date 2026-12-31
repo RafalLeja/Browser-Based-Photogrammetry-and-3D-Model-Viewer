@@ -114,6 +114,17 @@ test('clicking a pin on the model selects it in the list', async ({ page }) => {
   await expect(pins(page).first()).toHaveAttribute('data-active');
 });
 
+test('the list shows the entry of the pin that was clicked', async ({ page }) => {
+  await openBox(page);
+  await tool(page, 'Pin').click();
+  for (let i = 0; i < 6; i++) await placePin(page, [-0.4 + i * 0.16, 0.25, 0.125]);
+  await tool(page, 'Move').click();
+  await expect(items(page).last()).toBeInViewport();
+  await expect(items(page).first()).not.toBeInViewport();
+  await pins(page).first().click();
+  await expect(items(page).first()).toBeInViewport({ ratio: 0.9 });
+});
+
 test('pins are deleted, cleared, and reset by a new model', async ({ page }) => {
   await serveFixtures(page);
   // Served as an upload, so the page itself opened the box and the picker can leave it.

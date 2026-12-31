@@ -1,12 +1,13 @@
 // The pieces of the viewer page that only show state and report clicks. The page owns the state.
-import type { KeyboardEvent, ReactNode, Ref } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import type { LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
+import type { CameraView, LengthUnit, LoadOptions, RendererBackend, ToneMappingName, Units, Vec3 } from '../index';
 import {
   AngleIcon, CloseIcon, DistanceIcon, FullscreenIcon, HeightIcon, HelpIcon, MoveIcon, PanelIcon, PinIcon, ResetIcon,
   TrashIcon, TurnIcon,
 } from './viewer-icons';
-import { resultText, type Result, type Shortcut, type Tool } from './viewer-text';
+import { ENVIRONMENT_NAMES, SCENE_MAX, type EnvironmentName, type SceneSettings } from './viewer-link';
+import { listName, loadProblem, resultText, type Result, type Shortcut, type Tool } from './viewer-text';
 
 /** A model the page can open: from the samples, the backend, or a dropped file. */
 export interface Entry {
@@ -16,17 +17,20 @@ export interface Entry {
   options?: LoadOptions;
   /** A dropped file; it gets a fresh object URL on every load, so Try again works. */
   file?: File;
+  /** Where a link wants the camera; without it the model opens in its default view. */
+  view?: CameraView;
 }
 
 export type Tab = 'scene' | 'measure' | 'pins';
 
-export function ModelChip(props: { title: string; triangles: number | null; size: string; backend: RendererBackend | null }) {
-  const { title, triangles, size, backend } = props;
+/** `count` and `size` are null until a model is on screen. */
+export function ModelChip(props: { title: string; count: string | null; size: string | null; backend: RendererBackend | null }) {
+  const { title, count, size, backend } = props;
   return (
-    <div className="vp-chip vp-glass" data-testid="model-chip">
+    <div className="vp-chip vp-glass" data-testid="model-chip" aria-live="polite">
       <strong className="vp-chip-title">{title}</strong>
-      {triangles !== null && <span className="vp-chip-triangles">{triangles.toLocaleString('en-GB')} triangles</span>}
-      {triangles !== null && <span className="vp-chip-size">{size}</span>}
+      {count && <span className="vp-chip-count">{count}</span>}
+      {size && <span className="vp-chip-size">{size}</span>}
       {backend && <span className="vp-badge">{backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}</span>}
     </div>
   );
@@ -142,12 +146,25 @@ export function ErrorCard({ message, httpStatus, onRetry, onChoose }: ErrorCardP
   return (
     <div className="vp-error vp-glass" role="alert">
       <h2>Could not open this model</h2>
-      <p>{message}</p>
+      <p>{loadProblem(message)}</p>
       {httpStatus !== undefined && <p>HTTP {httpStatus}</p>}
       <div className="vp-error-actions">
         <button type="button" className="vp-btn vp-btn--primary" onClick={onRetry}>Try again</button>
         <button type="button" className="vp-btn" onClick={onChoose}>Choose another model</button>
         <Link to="/" className="vp-link">Back to the gallery</Link>
+      </div>
+    </div>
+  );
+}
+
+/** three cannot draw again after the browser or the driver took the graphics card away. */
+export function LostCard() {
+  return (
+    <div className="vp-error vp-glass" role="alert">
+      <h2>The 3D view has stopped</h2>
+      <p>The browser took the graphics card away from this page. Reload the page to go on.</p>
+      <div className="vp-error-actions">
+        <button type="button" className="vp-btn vp-btn--primary" onClick={() => location.reload()}>Reload the page</button>
       </div>
     </div>
   );
@@ -179,16 +196,30 @@ interface ModelPickerProps {
 export function ModelPicker({ ref, current, uploads, samples, onPick }: ModelPickerProps) {
   const value = current?.id ?? '';
   const listed = [...uploads, ...samples].some((model) => model.id === value);
-  const options = (models: Entry[]) => models.map((model) => <option key={model.id} value={model.id}>{model.title}</option>);
+  const options = (models: Entry[]) => models.map((model) => <option key={model.id} value={model.id}>{listName(model.title)}</option>);
   return (
     <div className="vp-field">
       <label htmlFor="vp-model">Model</label>
       <select id="vp-model" ref={ref} value={value} onChange={(event) => onPick(event.target.value)}>
         {/* A dropped file or a test model is not in the lists; it shows as the current choice. */}
-        {!listed && <option value={value} disabled>{current ? 'Other file' : 'Loading…'}</option>}
-        {uploads.length > 0 && <optgroup label="Your uploads">{options(uploads)}</optgroup>}
+        {!listed && <option value={value} disabled>{current ? 'Other file' : 'Choose a model'}</option>}
+        {uploads.length > 0 && <optgroup label="Uploads">{options(uploads)}</optgroup>}
         <optgroup label="Samples">{options(samples)}</optgroup>
       </select>
+    </div>
+  );
+}
+
+/** `dropped`: a file from this computer is on screen, which nobody else could open. */
+export function CopyLink({ dropped, disabled, onCopy }: { dropped: boolean; disabled: boolean; onCopy: () => void }) {
+  return (
+    <div className="vp-field">
+      <button type="button" className="vp-btn" disabled={disabled} aria-describedby="vp-link-note" onClick={onCopy}>
+        Copy link to this view
+      </button>
+      <p id="vp-link-note" className="vp-note">
+        {dropped ? 'A dropped file is only on this computer, so it has no link.' : 'It opens the same view, light and cut.'}
+      </p>
     </div>
   );
 }
@@ -254,10 +285,10 @@ const HELP: [string, string, string][] = [
   ['Angle', 'Click one end, the corner, then the other end', 'A'],
   ['Height', 'Click a low and a high point', 'H'],
   ['Pin', 'Click the model where the pin goes', 'P'],
-  ['Cancel a measurement, then stop the tool', '', 'Esc'],
+  ['Cancel a measurement, stop the tool, or end the tour', '', 'Esc'],
   ['Reset view', '', 'R'],
   ['Auto-turn', '', 'T'],
-  ['Full screen', '', 'F'],
+  ['Fullscreen', '', 'F'],
   ['Show or hide the panel', '', 'I'],
   ['This help', '', '?'],
 ];
@@ -291,21 +322,6 @@ export function HelpDialog({ ref }: { ref: Ref<HTMLDialogElement> }) {
   );
 }
 
-export const ENVIRONMENT_NAMES = ['Studio HDR', 'Studio', 'Outdoor', 'Room', 'None'] as const;
-export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
-
-/** What the Scene tab sets; the page passes each change on to the viewer. */
-export interface SceneSettings {
-  environment: EnvironmentName;
-  showBackground: boolean;
-  environmentStrength: number;
-  exposure: number;
-  toneMapping: ToneMappingName;
-  keyLight: number;
-  keyLightColor: string;
-  groundShadow: number;
-}
-
 const TONE_MAPPINGS: [ToneMappingName, string][] = [
   ['neutral', 'Neutral'],
   ['aces', 'ACES filmic'],
@@ -322,23 +338,59 @@ interface RangeProps {
 }
 
 function Range({ id, label, max, value, onChange }: RangeProps) {
+  // On Android a finger that scrolls the panel moves the slider under it first. Then the browser cancels the press.
+  const before = useRef(value);
   return (
     <div className="vp-field">
       <div className="vp-range-head">
         <label htmlFor={id}>{label}</label>
-        <output id={`${id}-value`} htmlFor={id}>{value.toFixed(2)}</output>
+        {/* Not live: a screen reader reads the slider itself. */}
+        <output id={`${id}-value`} htmlFor={id} aria-live="off">{value.toFixed(2)}</output>
       </div>
-      <input id={id} type="range" min={0} max={max} step={0.01} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={max}
+        step={0.01}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        onPointerDown={() => { before.current = value; }}
+        onPointerCancel={() => onChange(before.current)}
+      />
     </div>
   );
 }
 
-export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
+/** Named after the way the cut goes when its slider moves up. */
+const SECTIONS: [SceneSettings['section'], string][] = [
+  ['none', 'None'],
+  ['x', 'Left to right'],
+  ['y', 'Bottom to top'],
+  ['z', 'Back to front'],
+];
+
+export function SceneTab({ model, settings, onChange }: { model: ReactNode; settings: SceneSettings; onChange: (change: Partial<SceneSettings>) => void }) {
   // Only the HDR environment is a picture; the others are lighting without a backdrop.
   const hasBackground = settings.environment === 'Studio HDR';
   return (
     <div className="vp-stack">
-      {picker}
+      {model}
+      <div className="vp-field">
+        <label htmlFor="vp-section">Cross-section</label>
+        <select id="vp-section" value={settings.section} onChange={(event) => onChange({ section: event.target.value as SceneSettings['section'] })}>
+          {SECTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </div>
+      {settings.section !== 'none' && (
+        <>
+          <Range id="vp-section-position" label="Cut position" max={SCENE_MAX.sectionPosition} value={settings.sectionPosition} onChange={(sectionPosition) => onChange({ sectionPosition })} />
+          <div className="vp-check">
+            <input id="vp-section-flip" type="checkbox" checked={settings.sectionFlip} onChange={(event) => onChange({ sectionFlip: event.target.checked })} />
+            <label htmlFor="vp-section-flip">Keep the other side</label>
+          </div>
+        </>
+      )}
       <div className="vp-field">
         <label htmlFor="vp-environment">Environment</label>
         <select id="vp-environment" value={settings.environment} onChange={(event) => onChange({ environment: event.target.value as EnvironmentName })}>
@@ -357,20 +409,20 @@ export function SceneTab({ picker, settings, onChange }: { picker: ReactNode; se
         <label htmlFor="vp-background">Show background</label>
         {!hasBackground && <p id="vp-background-note" className="vp-note">Only Studio HDR has a background picture.</p>}
       </div>
-      <Range id="vp-environment-strength" label="Environment strength" max={3} value={settings.environmentStrength} onChange={(environmentStrength) => onChange({ environmentStrength })} />
-      <Range id="vp-exposure" label="Exposure" max={3} value={settings.exposure} onChange={(exposure) => onChange({ exposure })} />
+      <Range id="vp-environment-strength" label="Environment strength" max={SCENE_MAX.environmentStrength} value={settings.environmentStrength} onChange={(environmentStrength) => onChange({ environmentStrength })} />
+      <Range id="vp-exposure" label="Exposure" max={SCENE_MAX.exposure} value={settings.exposure} onChange={(exposure) => onChange({ exposure })} />
       <div className="vp-field">
         <label htmlFor="vp-tone">Tone mapping</label>
         <select id="vp-tone" value={settings.toneMapping} onChange={(event) => onChange({ toneMapping: event.target.value as ToneMappingName })}>
           {TONE_MAPPINGS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </div>
-      <Range id="vp-key" label="Key light strength" max={5} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
+      <Range id="vp-key" label="Key light strength" max={SCENE_MAX.keyLight} value={settings.keyLight} onChange={(keyLight) => onChange({ keyLight })} />
       <div className="vp-field vp-field--inline">
         <label htmlFor="vp-key-color">Key light colour</label>
         <input id="vp-key-color" type="color" value={settings.keyLightColor} onChange={(event) => onChange({ keyLightColor: event.target.value })} />
       </div>
-      <Range id="vp-shadow" label="Ground shadow" max={1} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
+      <Range id="vp-shadow" label="Ground shadow" max={SCENE_MAX.groundShadow} value={settings.groundShadow} onChange={(groundShadow) => onChange({ groundShadow })} />
     </div>
   );
 }
@@ -414,13 +466,15 @@ export function MeasureTab(props: MeasureTabProps) {
         </select>
         {noScale && <p id="vp-unit-note" className="vp-note">Set the real size first</p>}
       </div>
-      {results.length === 0 ? (
-        <p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>
-      ) : (
-        <ol className="vp-results" aria-label="Measurements">
-          {results.map((result) => <li key={result.id}>{resultText(result, units)}</li>)}
-        </ol>
-      )}
+      <div aria-live="polite">
+        {results.length === 0 ? (
+          <p className="vp-empty">No measurements yet. Choose Distance, Angle or Height in the toolbar.</p>
+        ) : (
+          <ol className="vp-results" aria-label="Measurements">
+            {results.map((result) => <li key={result.id}>{resultText(result, units)}</li>)}
+          </ol>
+        )}
+      </div>
       <form
         className="vp-card"
         onSubmit={(event) => {
@@ -443,7 +497,7 @@ export function MeasureTab(props: MeasureTabProps) {
           />
           <button type="submit" className="vp-btn vp-btn--primary" disabled={!canCalibrate}>Apply</button>
         </div>
-        {realLengthError && <p id="vp-real-length-error" className="vp-field-error">{realLengthError}</p>}
+        {realLengthError && <p id="vp-real-length-error" className="vp-field-error" role="alert">{realLengthError}</p>}
       </form>
       <button type="button" className="vp-btn" disabled={results.length === 0} onClick={onClear}>Clear all</button>
     </div>
@@ -464,17 +518,24 @@ export const pinTitle = (pin: PinItem) => pin.title.trim() || 'Untitled pin';
 interface PinsTabProps {
   pins: PinItem[];
   selected: string | null;
+  onTour: () => void;
   onGo: (id: string) => void;
   onEdit: (id: string, change: Partial<Pick<PinItem, 'title' | 'text'>>) => void;
   onDelete: (id: string) => void;
   onRemoveAll: () => void;
 }
 
-export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
+export function PinsTab({ pins, selected, onTour, onGo, onEdit, onDelete, onRemoveAll }: PinsTabProps) {
+  const listRef = useRef<HTMLOListElement>(null);
+  // A pin clicked on the model can be far down the list.
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
   if (pins.length === 0) return <p className="vp-empty">No pins yet. Choose Pin in the toolbar and click the model.</p>;
   return (
     <div className="vp-stack">
-      <ol className="vp-pin-list" aria-label="Pins">
+      <button type="button" id="vp-start-tour" className="vp-btn vp-btn--primary" onClick={onTour}>Start tour</button>
+      <ol className="vp-pin-list" aria-label="Pins" ref={listRef}>
         {pins.map((pin, index) => {
           const number = index + 1;
           return (
@@ -513,5 +574,45 @@ export function PinsTab({ pins, selected, onGo, onEdit, onDelete, onRemoveAll }:
       </ol>
       <button type="button" className="vp-btn" onClick={onRemoveAll}>Remove all pins</button>
     </div>
+  );
+}
+
+interface TourCardProps {
+  pins: PinItem[];
+  /** The place in `pins` where the tour stands. */
+  stop: number;
+  onGo: (id: string) => void;
+  onEnd: () => void;
+}
+
+/** The guided tour's text and buttons. The focus starts on Next, so Enter alone goes through the tour. */
+export function TourCard({ pins, stop, onGo, onEnd }: TourCardProps) {
+  const pin = pins[stop];
+  const isLast = stop === pins.length - 1;
+  return (
+    <section className="vp-tour vp-glass" aria-label="Guided tour">
+      <div id="vp-tour-text" className="vp-tour-text" aria-live="polite">
+        {/* One text, not four: a browser that translates the page would keep the old number. */}
+        <p className="vp-note">{`Pin ${stop + 1} of ${pins.length}`}</p>
+        <h2>{pinTitle(pin)}</h2>
+        {pin.text.trim() && <p>{pin.text}</p>}
+      </div>
+      <div className="vp-row">
+        {/* Not `disabled`, which would drop the keyboard's focus on arriving at the first pin. */}
+        <button type="button" className="vp-btn" aria-disabled={stop === 0} onClick={() => stop > 0 && onGo(pins[stop - 1].id)}>Previous</button>
+        <button
+          type="button"
+          className="vp-btn vp-btn--primary"
+          aria-describedby="vp-tour-text"
+          autoFocus
+          onClick={() => (isLast ? onEnd() : onGo(pins[stop + 1].id))}
+        >
+          {isLast ? 'Finish' : 'Next'}
+        </button>
+        <button type="button" className="vp-icon-btn" aria-label="End tour" onClick={onEnd}>
+          <CloseIcon />
+        </button>
+      </div>
+    </section>
   );
 }

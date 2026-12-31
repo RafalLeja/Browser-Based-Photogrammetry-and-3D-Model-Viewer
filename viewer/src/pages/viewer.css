@@ -14,10 +14,17 @@
   position: relative;
   height: 100%;
   overflow: hidden;
+  color-scheme: dark; /* Scrollbars and other parts the browser draws. */
   color: var(--vp-text);
   font-size: 14px;
   line-height: 1.45;
   background: radial-gradient(ellipse at 50% 35%, #2b2d34 0%, #16171b 60%, #0e0f12 100%);
+}
+
+/* On a phone, pulling the page down would reload it, and the pins and measurements would be gone. */
+:is(html, body):has(.vp) {
+  overscroll-behavior-y: none;
+  min-height: 0; /* 100vh is taller than the screen while the toolbar of a phone's browser shows. */
 }
 
 /* app.css sets a font on every element, so the page sets its own on every element too. */
@@ -98,12 +105,42 @@
   border-radius: 999px;
   font-weight: 500;
   text-align: center;
+  pointer-events: none; /* Only text: a click goes to the model behind it. */
 }
 
 .vp-hint:empty {
   padding: 0;
   border: 0;
   box-shadow: none;
+}
+
+/* Guided tour, under the model chip: beside the pin in the middle of the view, clear of the panel. */
+.vp-tour {
+  position: absolute;
+  top: 112px; /* The chip has three rows where the letters are wide. */
+  left: 16px;
+  width: 320px;
+  max-height: calc(100% - 196px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+
+.vp-tour-text {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line; /* A note keeps its line breaks. */
+}
+
+.vp-tour h2 {
+  font-size: 17px;
+}
+
+.vp-tour .vp-icon-btn {
+  margin-left: auto;
 }
 
 /* Notices and the drop message sit above the dock. */
@@ -121,6 +158,12 @@
   border-radius: 12px;
 }
 
+/* A file name has no spaces to break at. */
+.vp-notice p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .vp-sr-only {
   position: absolute;
   width: 1px;
@@ -128,6 +171,14 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* What just happened, and the tour, lie over everything else, the phone's bottom sheet included. */
+.vp-tour,
+.vp-notice,
+.vp-loading,
+.vp-error {
+  z-index: 1;
 }
 
 .vp-drop {
@@ -140,6 +191,11 @@
   background: rgb(20 21 26 / 0.6);
   font-size: 16px;
   font-weight: 600;
+  pointer-events: none;
+}
+
+/* Firefox sends no drag events to a disabled control, so the file would get lost there. */
+.vp:has(.vp-drop) :disabled {
   pointer-events: none;
 }
 
@@ -193,6 +249,8 @@
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(440px, calc(100% - 32px));
+  max-height: calc(100% - 16px); /* A page enlarged to 400 % has less room than the card needs. */
+  overflow-y: auto;
   padding: 20px;
   border-radius: 14px;
 }
@@ -343,6 +401,11 @@
   opacity: 1;
 }
 
+/* The names lie over the panel and the messages. */
+.vp-dock:has(.vp-dock-btn:is(:hover, :focus-visible)) {
+  z-index: 2;
+}
+
 @media (hover: none) {
   .vp-dock-btn::after {
     display: none;
@@ -406,8 +469,10 @@
   padding: 16px;
 }
 
+/* minmax(0, ...): a long pin title is cut off instead of making the panel's content wider than the panel. */
 .vp-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -435,11 +500,18 @@ label.vp-field,
   font-size: 14px;
 }
 
+/* Safari on an iPhone zooms the page to a field with smaller letters, and does not zoom back. */
+@media (pointer: coarse) {
+  .vp :is(select, textarea, input:not([type='range'], [type='checkbox'], [type='color'])) {
+    font-size: 16px;
+  }
+}
+
 .vp textarea {
   resize: vertical;
 }
 
-.vp :is(select, input, textarea, button):disabled {
+.vp :is(select, input, textarea, button):is(:disabled, [aria-disabled='true']) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -552,6 +624,7 @@ label.vp-field,
 
 .vp-pin-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 0;
   list-style: none;
@@ -559,6 +632,7 @@ label.vp-field,
 
 .vp-pin-list li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--vp-line);
@@ -714,9 +788,16 @@ label.vp-field,
   color: var(--vp-amber);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1279px) {
+  /* Under the model chip, which can reach this far. */
   .vp-hint {
-    top: 92px;
+    top: 112px;
+  }
+
+  /* Beside the open panel, not under it. */
+  .vp:has(.vp-panel[data-open='true']) :is(.vp-hint, .vp-notice, .vp-loading, .vp-error) {
+    left: calc(50% - 168px);
+    max-width: calc(100% - 368px);
   }
 }
 
@@ -736,7 +817,7 @@ label.vp-field,
     font-size: 14px;
   }
 
-  .vp-chip-triangles,
+  .vp-chip-count,
   .vp-badge {
     display: none;
   }
@@ -749,9 +830,29 @@ label.vp-field,
     top: 60px;
   }
 
+  /* Above the pin, which is in the middle of the view. */
+  .vp-tour {
+    top: 60px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: max(150px, calc(50% - 92px));
+  }
+
+  .vp:has(.vp-panel[data-open='true']) .vp-tour {
+    max-height: max(150px, calc(45% - 128px)); /* Its buttons stay above the open sheet. */
+  }
+
+  /* The sheet is below, so the messages keep the whole width. */
+  .vp:has(.vp-panel[data-open='true']) :is(.vp-hint, .vp-notice, .vp-loading, .vp-error) {
+    left: 50%;
+    max-width: calc(100% - 32px);
+  }
+
   .vp-dock {
     bottom: 8px;
     gap: 0;
+    max-width: calc(100% - 16px);
     padding: 4px;
   }
 
@@ -760,7 +861,8 @@ label.vp-field,
   }
 
   .vp-dock-btn {
-    width: 36px;
+    flex: 0 1 36px;
+    min-width: 0;
     height: 36px;
   }
 
@@ -778,8 +880,49 @@ label.vp-field,
     transform: translateY(12px);
   }
 
+  /* The card of the tour is at least 150 px high, and the tabs stay below it. */
+  .vp:has(.vp-tour) .vp-panel {
+    max-height: min(55%, calc(100% - 278px));
+  }
+
   .vp-notice {
     bottom: 60px;
+  }
+}
+
+/* The model moves into the part that the open sheet leaves free, so its light and cut can be seen while they are set. */
+@media (max-width: 720px) and (min-height: 421px) {
+  .vp:has(.vp-panel[data-open='true']) .vp-stage {
+    bottom: calc(55% + 60px);
+  }
+}
+
+/* A low window, such as a phone held sideways: the tour card stands beside the pin, in the place of the chip. */
+@media (max-height: 420px) and (min-width: 560px) {
+  .vp:has(.vp-tour) .vp-chip {
+    display: none;
+  }
+
+  .vp-tour {
+    top: 8px;
+    right: auto;
+    left: 8px;
+    width: min(320px, calc(50% - 32px));
+    max-height: calc(100% - 86px);
+  }
+
+  .vp:has(.vp-tour) .vp-panel {
+    left: auto;
+    width: min(320px, calc(50% + 8px));
+    max-height: calc(100% - 100px);
+  }
+}
+
+/* The system's high contrast colours replace the backgrounds that mark the chosen tool and the open tab. */
+@media (forced-colors: active) {
+  .vp :is([aria-pressed='true'], [aria-expanded='true'], [aria-selected='true']) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 

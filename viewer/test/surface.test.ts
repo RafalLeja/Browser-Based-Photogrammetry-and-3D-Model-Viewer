@@ -49,6 +49,14 @@ test('half way round, between the two sides, the surface path is half the circum
   assert.ok(surface <= half && surface > half * 0.995, `surface ${surface} vs ${half}`);
 });
 
+test('a morph part without positions, as in a broken file, does not stop the ruler', () => {
+  const root = cylinder();
+  const empty = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+  empty.morphTargetInfluences = [0];
+  root.add(empty);
+  assert.ok(surfacePath(root, onSide(-60), onSide(60), FRONT, 64));
+});
+
 test('on a flat face the surface path adds nothing to the straight line', () => {
   const root = new THREE.Group();
   root.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5, 7, 7, 7), new THREE.MeshBasicMaterial()));
@@ -71,6 +79,20 @@ test('a scaled model is followed in world space', () => {
   assert.ok(Math.abs(pathLength(path.map(toVec3)) - arc) / arc < 0.003);
 });
 
+test('a morph is followed where it is drawn', () => {
+  const root = cylinder();
+  const { geometry } = root.children[0] as THREE.Mesh;
+  geometry.morphAttributes.position = [geometry.attributes.position.clone()]; // Added once: twice as large.
+  geometry.morphTargetsRelative = true;
+  const mesh = root.children[0] as THREE.Mesh;
+  mesh.updateMorphTargets();
+  mesh.morphTargetInfluences![0] = 1;
+  const path = surfacePath(root, onSide(-45).multiplyScalar(2), onSide(45).multiplyScalar(2), FRONT, 64);
+  assert.ok(path);
+  const arc = 2 * R * THREE.MathUtils.degToRad(90);
+  assert.ok(Math.abs(pathLength(path.map(toVec3)) - arc) / arc < 0.003);
+});
+
 /** A 1 m floor at height 0, facing up. */
 function floor(): THREE.Mesh {
   return new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 8, 8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial());
@@ -87,6 +109,23 @@ test('a surface above the line that is not part of it is not counted', () => {
   assert.ok(Math.abs(pathLength(path.map(toVec3)) - 0.8) < 1e-9);
 });
 
+test('from a side that leans inwards the path leads over the top, not down and round the back', () => {
+  // A pot, narrower at the bottom. The first point is on its side just below the edge, the other one on its top.
+  const pot = new THREE.Group().add(new THREE.Mesh(new THREE.CylinderGeometry(1, 0.4, 2, 512), new THREE.MeshBasicMaterial()));
+  const side = new THREE.Vector3(0.94, 0.8, 0);
+  const top = new THREE.Vector3(-0.9, 1, 0);
+  const up = new THREE.Vector3(1, -0.3, 0).normalize().add(UP); // The two normals together.
+  const taped = Math.hypot(0.06, 0.2) + 1.9; // Up to the edge, then over the top.
+  for (const [start, end] of [[side, top], [top, side]]) {
+    const path = surfacePath(pot, start, end, up, 64);
+    assert.ok(path);
+    assert.deepEqual([path[0], path.at(-1)], [start, end]);
+    const surface = pathLength(path.map(toVec3));
+    // The edge stands out beyond the first point, where no ray runs: the path cuts that corner.
+    assert.ok(surface <= taped && surface > taped * 0.94, `surface ${surface} vs ${taped}`);
+  }
+});
+
 test('a hole is spanned straight, never longer', () => {
   // A 20 cm gap between two floor pieces, with a pit floor 30 cm below it.
   const left = floor().translateX(-0.6);
@@ -96,6 +135,24 @@ test('a hole is spanned straight, never longer', () => {
   const path = surfacePath(root, new THREE.Vector3(-0.4, 0, 0), new THREE.Vector3(0.4, 0, 0), UP, 64);
   assert.ok(path);
   assert.ok(Math.abs(pathLength(path.map(toVec3)) - 0.8) < 1e-9);
+});
+
+test('on a cut model the path runs over the cut face, not over the part that is gone', () => {
+  const cut = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.8 * R); // The front beyond 0.8 R is gone.
+  const path = surfacePath(cylinder(), onSide(-60), onSide(60), FRONT, 64, cut);
+  assert.ok(path);
+  for (const p of path) assert.ok(cut.distanceToPoint(p) > -1e-9, `in the part that is gone: ${p.toArray()}`);
+  // An arc from 60 degrees down to acos(0.8) on each side, and the flat face between them.
+  const taped = 2 * R * (THREE.MathUtils.degToRad(60) - Math.acos(0.8)) + 1.2 * R;
+  const surface = pathLength(path.map(toVec3));
+  // The stiff tape rounds the two edges of the cut: a little short, never long.
+  assert.ok(surface <= taped && surface > taped * 0.99, `surface ${surface} vs ${taped}`);
+});
+
+test('a cut elsewhere on the model changes nothing', () => {
+  const away = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.1); // Below the line, the bottom is gone.
+  const path = surfacePath(cylinder(), onSide(-60), onSide(60), FRONT, 64, away);
+  assert.deepEqual(path, surfacePath(cylinder(), onSide(-60), onSide(60), FRONT, 64));
 });
 
 test('an up direction along the line gives no surface path', () => {
