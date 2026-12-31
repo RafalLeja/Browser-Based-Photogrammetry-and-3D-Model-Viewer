@@ -71,6 +71,7 @@ export function Gallery({ user }: GalleryProps) {
       if (model.isFromDb) {
         const res = await fetch(`http://localhost:8000/api/models/${encodeURIComponent(model.id)}`, {
           method: 'DELETE',
+          headers: { Authorization: `Bearer ${user?.token}` },
         });
 
         if (!res.ok) {

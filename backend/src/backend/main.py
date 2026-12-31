@@ -270,7 +270,7 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
     }
 
 
-@app.delete("/api/models/{model_id}")
+@app.delete("/api/models/{model_id}", dependencies=[Depends(require_user)])
 def delete_model(
     model_id: str,
     db: Session = Depends(get_db),

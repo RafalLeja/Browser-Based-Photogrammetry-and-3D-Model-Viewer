@@ -121,3 +121,15 @@ def test_upload_streams_the_steps_and_saves_the_model(client):
         assert row.created_at >= before
     finally:
         db.close()
+
+
+def test_deleting_a_model_needs_a_signed_in_curator(client):
+    token = sign_up(client)
+    model_id = events(upload(client, token, photos("a.jpg", "b.jpg", "c.jpg")))[-1]["modelId"]
+    glb = main.MODELS_DIR / f"{model_id}.glb"
+    assert client.delete(f"/api/models/{model_id}").status_code == 401
+    assert glb.exists()
+    signed_in = {"Authorization": f"Bearer {token}"}
+    assert client.delete(f"/api/models/{model_id}", headers=signed_in).status_code == 200
+    assert not glb.exists()
+    assert client.get("/api/models").json() == []
